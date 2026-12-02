@@ -418,12 +418,18 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			}
 			else if(Weapon == WEAPON_LASER || Weapon == WEAPON_SHOTGUN)
 			{
-				// laser travels full segment in one tick; delay comes from bounce pauses
-				// direct hit (0 bounces) is same-tick, no lead needed
-				const vec2 Dir = normalize(LeadPos - LocalPos);
-				const int Bounces = ShotCost(Collision(), Tuning, Weapon, LocalPos, Dir, LeadPos);
-				if(Bounces > 0)
-					FlightTime = Bounces * (Tuning.m_LaserBounceDelay / 1000.0f);
+				// For laser/shotgun, find the actual wall-bounce path to the led position,
+				// then derive bounce count from that path — straight-line direction is wrong
+				// for bounced shots.
+				vec2 BounceDir;
+				if(FindShotDirection(Collision(), Tuning, Weapon, LocalPos, LeadPos, BounceDir))
+				{
+					const int Bounces = ShotCost(Collision(), Tuning, Weapon, LocalPos, BounceDir, LeadPos);
+					if(Bounces > 0)
+						FlightTime = Bounces * (Tuning.m_LaserBounceDelay / 1000.0f);
+					// 0 bounces = direct hit, same tick, no lead needed
+				}
+				// if no path found yet, stay on current LeadPos and try again next iter
 			}
 			// hammer: instant
 			if(FlightTime < 0.001f)
