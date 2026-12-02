@@ -80,6 +80,9 @@ class CHud : public CComponent
 	int m_LastSpectatorCountTick;
 	void RenderSpectatorCount();
 	void RenderDummyActions();
+	void RenderAimSnapIndicator();
+	int m_AimSnapLastState = -1;
+	int64_t m_AimSnapChangeTime = 0;
 	void RenderMovementInformation();
 
 	void UpdateMovementInformationTextContainer(STextContainerIndex &TextContainer, float FontSize, float Value, float &PrevValue);

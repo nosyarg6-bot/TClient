@@ -181,20 +181,207 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	}
 }
 
-// Training aim-snap: offset from you to your own dummy (never other players),
-// choosing the dummy closest to the direction you are currently aiming
-bool CControls::GetDummyAimOffset(vec2 &Out) const
+// ---- Training aim-snap trajectory solver ----
+// Only ever targets your own dummy. Simulates the shot the way the server does and only
+// snaps if the shot can actually reach the dummy (including laser/shotgun wall bounces
+// and curved gun/grenade paths). If nothing can reach it, no snap happens.
+
+static constexpr float AIMSNAP_TEE_RADIUS = 28.0f;
+static constexpr int AIMSNAP_MAX_SEARCH_BOUNCES = 4;
+
+// parameter along A->B of the closest approach to P, or -1 if it never comes within Radius
+static float SegmentHitT(vec2 A, vec2 B, vec2 P, float Radius)
+{
+	const vec2 AB = B - A;
+	const float Len2 = dot(AB, AB);
+	float t = Len2 > 0.0f ? dot(P - A, AB) / Len2 : 0.0f;
+	t = std::clamp(t, 0.0f, 1.0f);
+	return distance(A + AB * t, P) < Radius ? t : -1.0f;
+}
+
+static bool SegmentNearPoint(vec2 A, vec2 B, vec2 P, float Radius)
+{
+	const vec2 AB = B - A;
+	const float Len2 = dot(AB, AB);
+	float t = Len2 > 0.0f ? dot(P - A, AB) / Len2 : 0.0f;
+	t = std::clamp(t, 0.0f, 1.0f);
+	return distance(A + AB * t, P) < Radius;
+}
+
+// returns number of bounces used to reach Target, or -1 if it cannot reach it
+static int SimulateLaser(const CCollision *pCollision, vec2 Pos, vec2 Dir, float Energy, int BounceNum, float BounceCost, vec2 Target)
+{
+	const vec2 Shooter = Pos;
+	int Bounces = 0;
+	bool ZeroLast = false;
+	const int MaxBounces = minimum(BounceNum, AIMSNAP_MAX_SEARCH_BOUNCES);
+	while(Energy >= 0.0f)
+	{
+		vec2 Coll, Before;
+		const vec2 To = Pos + Dir * Energy;
+		const int Res = pCollision->IntersectLine(Pos, To, &Coll, &Before);
+		const vec2 SegEnd = Res ? Before : To;
+		const float TargetT = SegmentHitT(Pos, SegEnd, Target, AIMSNAP_TEE_RADIUS);
+		// after a bounce the laser can hit the shooter, which stops it
+		const float SelfT = Bounces > 0 ? SegmentHitT(Pos, SegEnd, Shooter, AIMSNAP_TEE_RADIUS) : -1.0f;
+		if(SelfT >= 0.0f && (TargetT < 0.0f || SelfT < TargetT))
+			return -1;
+		if(TargetT >= 0.0f)
+			return Bounces;
+		if(!Res)
+			return -1;
+
+		vec2 TempPos = Before;
+		vec2 TempDir = Dir * 4.0f;
+		pCollision->MovePoint(&TempPos, &TempDir, 1.0f, nullptr);
+		const float Dist = distance(Pos, TempPos);
+		if(Dist == 0.0f && ZeroLast)
+			return -1;
+		ZeroLast = Dist == 0.0f;
+		Pos = TempPos;
+		Dir = normalize(TempDir);
+		Energy -= Dist + BounceCost;
+		Bounces++;
+		if(Bounces > MaxBounces)
+			return -1;
+	}
+	return -1;
+}
+
+static bool SimulateProjectile(const CCollision *pCollision, vec2 CharPos, vec2 Dir, float Curvature, float Speed, float Lifetime, vec2 Target, bool Explodes)
+{
+	const vec2 Start = CharPos + Dir * AIMSNAP_TEE_RADIUS * 0.75f;
+	const int Ticks = maximum(1, (int)(Lifetime * SERVER_TICK_SPEED));
+	vec2 Prev = Start;
+	for(int Tick = 1; Tick <= Ticks; Tick++)
+	{
+		const vec2 Cur = CalcPos(Start, Dir, Curvature, Speed, Tick / (float)SERVER_TICK_SPEED);
+		vec2 Coll, Before;
+		const bool Hit = pCollision->IntersectLine(Prev, Cur, &Coll, &Before);
+		if(SegmentNearPoint(Prev, Hit ? Coll : Cur, Target, AIMSNAP_TEE_RADIUS + 6.0f))
+			return true;
+		if(Hit)
+			return Explodes && distance(Coll, Target) < 80.0f;
+		Prev = Cur;
+	}
+	return false;
+}
+
+// Cost of a shot direction: -1 = cannot reach, otherwise lower is better (number of bounces)
+static int ShotCost(const CCollision *pCollision, const CTuningParams &Tuning, int Weapon, vec2 From, vec2 Dir, vec2 Target)
+{
+	switch(Weapon)
+	{
+	case WEAPON_LASER:
+	case WEAPON_SHOTGUN:
+		return SimulateLaser(pCollision, From, Dir, Tuning.m_LaserReach, Tuning.m_LaserBounceNum, Tuning.m_LaserBounceCost, Target);
+	case WEAPON_GUN:
+		return SimulateProjectile(pCollision, From, Dir, Tuning.m_GunCurvature, Tuning.m_GunSpeed, Tuning.m_GunLifetime, Target, false) ? 0 : -1;
+	case WEAPON_GRENADE:
+		return SimulateProjectile(pCollision, From, Dir, Tuning.m_GrenadeCurvature, Tuning.m_GrenadeSpeed, Tuning.m_GrenadeLifetime, Target, true) ? 0 : -1;
+	case WEAPON_HAMMER:
+	{
+		// hammer can't go through walls
+		const vec2 HammerStart = From + Dir * AIMSNAP_TEE_RADIUS * 0.75f;
+		return pCollision->IntersectLine(HammerStart, Target, nullptr, nullptr) ? -1 : 0;
+	}
+	default:
+		return 0;
+	}
+}
+
+// Find the best direction to hit Target: the direct line if it works, otherwise the
+// reachable direction with the fewest bounces, closest to the direct angle, aimed at the
+// middle of its hit window so small movement doesn't make it miss.
+static bool FindShotDirection(const CCollision *pCollision, const CTuningParams &Tuning, int Weapon, vec2 From, vec2 Target, vec2 &OutDir)
+{
+	const vec2 Direct = normalize(Target - From);
+	const bool CanBounceOrCurve = Weapon == WEAPON_LASER || Weapon == WEAPON_SHOTGUN || Weapon == WEAPON_GUN || Weapon == WEAPON_GRENADE;
+	const bool Curved = Weapon == WEAPON_GUN || Weapon == WEAPON_GRENADE;
+
+	// straight weapons: direct line first
+	if(!Curved && ShotCost(pCollision, Tuning, Weapon, From, Direct, Target) == 0)
+	{
+		OutDir = Direct;
+		return true;
+	}
+	if(!CanBounceOrCurve)
+		return false;
+
+	const float DirectAngle = angle(Direct);
+	constexpr int Steps = 720; // 0.5 degree
+	int aCost[Steps];
+	for(int i = 0; i < Steps; i++)
+	{
+		const float a = DirectAngle + (i < Steps / 2 ? i : i - Steps) * (2.0f * pi / Steps);
+		aCost[i] = ShotCost(pCollision, Tuning, Weapon, From, direction(a), Target);
+	}
+
+	// group contiguous windows (wrapping) with the same cost and pick the best one
+	int BestCost = -1;
+	float BestMid = 0.0f;
+	float BestOffset = 1e9f;
+	for(int i = 0; i < Steps; i++)
+	{
+		const int Cost = aCost[i];
+		if(Cost < 0 || aCost[(i + Steps - 1) % Steps] == Cost)
+			continue; // not a window start
+		int Len = 1;
+		while(Len < Steps && aCost[(i + Len) % Steps] == Cost)
+			Len++;
+		// signed step index of the window middle relative to the direct angle
+		float Mid = i + (Len - 1) / 2.0f;
+		if(Mid >= Steps)
+			Mid -= Steps;
+		if(Mid >= Steps / 2)
+			Mid -= Steps;
+		const float Offset = absolute(Mid);
+		if(BestCost < 0 || Cost < BestCost || (Cost == BestCost && Offset < BestOffset))
+		{
+			BestCost = Cost;
+			BestMid = Mid;
+			BestOffset = Offset;
+		}
+	}
+	if(BestCost < 0)
+	{
+		// every direction hits (open area); for curved weapons use the closest arc to direct
+		if(aCost[0] >= 0)
+		{
+			OutDir = Direct;
+			return true;
+		}
+		return false;
+	}
+	OutDir = direction(DirectAngle + BestMid * (2.0f * pi / Steps));
+	return true;
+}
+
+// Offset to aim at your own dummy (never other players). Picks the dummy closest to the
+// direction you are currently aiming among those a shot can actually reach.
+bool CControls::GetDummyAimOffset(vec2 &Out)
 {
 	if(!g_Config.m_TcAimDummy)
 		return false;
-	if(GameClient()->m_Snap.m_SpecInfo.m_Active || !GameClient()->m_Snap.m_pLocalCharacter)
+	const CNetObj_Character *pLocalChar = GameClient()->m_Snap.m_pLocalCharacter;
+	if(GameClient()->m_Snap.m_SpecInfo.m_Active || !pLocalChar)
 		return false;
+
+	// reuse a recent solution so holding fire during reload doesn't re-solve every tick
+	const int64_t Now = time_get();
+	if(m_DummyAimCacheValid && Now < m_DummyAimCacheTime + time_freq() / 20)
+	{
+		Out = m_DummyAimCache;
+		return true;
+	}
 
 	const int Self = g_Config.m_ClDummy;
 	const vec2 LocalPos = GameClient()->m_LocalCharacterPos;
 	const vec2 CurrentAim = m_aMousePos[Self];
 	const float CurrentLen = length(CurrentAim);
 	const vec2 CurrentDir = CurrentLen > 0.0001f ? CurrentAim / CurrentLen : vec2(1.0f, 0.0f);
+	const int Weapon = pLocalChar->m_Weapon;
+	const CTuningParams &Tuning = GameClient()->m_aTuning[Self];
 
 	bool Found = false;
 	float BestDot = -2.0f;
@@ -207,20 +394,32 @@ bool CControls::GetDummyAimOffset(vec2 &Out) const
 			continue;
 		if(!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active || GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
 			continue;
-		const vec2 Offset = GameClient()->m_aClients[ClientId].m_RenderPos - LocalPos;
+		const vec2 TargetPos = GameClient()->m_aClients[ClientId].m_RenderPos;
+		const vec2 Offset = TargetPos - LocalPos;
 		const float Len = length(Offset);
 		if(Len < 0.0001f)
 			continue;
 		const float Dot = dot(Offset / Len, CurrentDir);
-		if(Dot > BestDot)
-		{
-			BestDot = Dot;
-			Out = Offset;
-			Found = true;
-		}
+		if(Dot <= BestDot)
+			continue;
+		vec2 ShotDir;
+		if(!FindShotDirection(Collision(), Tuning, Weapon, LocalPos, TargetPos, ShotDir))
+			continue;
+		BestDot = Dot;
+		Out = ShotDir * 4096.0f;
+		Found = true;
 	}
-	if(Found && (int)Out.x == 0 && (int)Out.y == 0)
-		Out.x = Out.x < 0.0f ? -1.0f : 1.0f;
+
+	m_DummyAimCacheValid = Found;
+	m_DummyAimCacheTime = Now;
+	if(Found)
+	{
+		m_DummyAimCache = Out;
+		m_DummyAimLastResult = 1;
+	}
+	else
+		m_DummyAimLastResult = -1;
+	m_DummyAimLastResultTime = Now;
 	return Found;
 }
 
@@ -339,6 +538,7 @@ int CControls::SnapInput(int *pData)
 			const bool Pressed = FirePressed(m_aLastData[Self].m_Fire, m_aInputData[Self].m_Fire);
 			if(Pressed && pLocalChar)
 			{
+				m_DummyAimCacheValid = false;
 				m_DummyAimPending = true;
 				m_DummyAimAttackTick = pLocalChar->m_AttackTick;
 				m_DummyAimStartTime = time_get();

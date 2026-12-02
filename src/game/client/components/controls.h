@@ -56,7 +56,12 @@ public:
 	virtual void OnPlayerDeath();
 
 	int SnapInput(int *pData);
-	bool GetDummyAimOffset(vec2 &Out) const;
+	bool GetDummyAimOffset(vec2 &Out);
+	bool m_DummyAimCacheValid = false;
+	vec2 m_DummyAimCache = vec2(0.0f, 0.0f);
+	int64_t m_DummyAimCacheTime = 0;
+	int m_DummyAimLastResult = 0; // 1 = had a shot, -1 = dummy not reachable
+	int64_t m_DummyAimLastResultTime = 0;
 	bool m_DummyAimSnapped = false;
 	bool m_ForceSendAfterSnap = false;
 	bool m_DummyAimPending = false;

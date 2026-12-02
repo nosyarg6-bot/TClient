@@ -1573,6 +1573,42 @@ void CHud::RenderDummyActions()
 	Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_DummyCopyOffset, x, y);
 }
 
+// TClient: training aim-snap on/off indicator
+void CHud::RenderAimSnapIndicator()
+{
+	const int64_t Now = time_get();
+	if(g_Config.m_TcAimDummy != m_AimSnapLastState)
+	{
+		m_AimSnapLastState = g_Config.m_TcAimDummy;
+		m_AimSnapChangeTime = Now;
+	}
+	const bool On = g_Config.m_TcAimDummy != 0;
+	const float SinceChange = (Now - m_AimSnapChangeTime) / (float)time_freq();
+	if(!On && SinceChange > 2.0f)
+		return; // "OFF" only shows briefly after turning it off
+
+	const CControls &Controls = GameClient()->m_Controls;
+	const bool NoShot = On && Controls.m_DummyAimLastResult < 0 && Now < Controls.m_DummyAimLastResultTime + time_freq();
+
+	const char *pText = !On ? "AIM SNAP: OFF" : (NoShot ? "AIM SNAP: NO SHOT" : "AIM SNAP: ON");
+	ColorRGBA TextColor = !On ? ColorRGBA(1.0f, 0.35f, 0.35f, 1.0f) : (NoShot ? ColorRGBA(1.0f, 0.75f, 0.25f, 1.0f) : ColorRGBA(0.4f, 1.0f, 0.4f, 1.0f));
+	float Alpha = 1.0f;
+	if(!On && SinceChange > 1.5f)
+		Alpha = std::clamp((2.0f - SinceChange) / 0.5f, 0.0f, 1.0f);
+	TextColor.a = Alpha;
+
+	const float FontSize = 7.0f;
+	const float TextWidth = TextRender()->TextWidth(FontSize, pText, -1, -1.0f);
+	const float BoxW = TextWidth + 8.0f;
+	const float BoxH = FontSize + 5.0f;
+	const float x = m_Width / 2.0f - BoxW / 2.0f;
+	const float y = 52.0f;
+	Graphics()->DrawRect(x, y, BoxW, BoxH, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * Alpha), IGraphics::CORNER_ALL, 3.0f);
+	TextRender()->TextColor(TextColor);
+	TextRender()->Text(x + 4.0f, y + 2.0f, FontSize, pText, -1.0f);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+}
+
 inline int CHud::GetDigitsIndex(int Value, int Max)
 {
 	if(Value < 0)
@@ -2035,6 +2071,7 @@ void CHud::OnRender()
 		if(g_Config.m_ClShowhudScore)
 			RenderScoreHud();
 		RenderDummyActions();
+		RenderAimSnapIndicator();
 		RenderWarmupTimer();
 		RenderTextInfo();
 		GameClient()->m_TClient.RenderCenterLines();
