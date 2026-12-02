@@ -181,13 +181,14 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	}
 }
 
-// Training aim-lock: points your aim at your own dummy (never at other players)
-void CControls::UpdateDummyAim()
+// Training aim-snap: offset from you to your own dummy (never other players),
+// choosing the dummy closest to the direction you are currently aiming
+bool CControls::GetDummyAimOffset(vec2 &Out) const
 {
 	if(!g_Config.m_TcAimDummy)
-		return;
+		return false;
 	if(GameClient()->m_Snap.m_SpecInfo.m_Active || !GameClient()->m_Snap.m_pLocalCharacter)
-		return;
+		return false;
 
 	const int Self = g_Config.m_ClDummy;
 	const vec2 LocalPos = GameClient()->m_LocalCharacterPos;
@@ -195,10 +196,8 @@ void CControls::UpdateDummyAim()
 	const float CurrentLen = length(CurrentAim);
 	const vec2 CurrentDir = CurrentLen > 0.0001f ? CurrentAim / CurrentLen : vec2(1.0f, 0.0f);
 
-	// Candidates are only your own connected tees other than the one you are controlling.
-	int BestId = -1;
+	bool Found = false;
 	float BestDot = -2.0f;
-	vec2 BestOffset(0.0f, 0.0f);
 	for(int i = 0; i < NUM_DUMMIES; i++)
 	{
 		if(i == Self)
@@ -212,29 +211,28 @@ void CControls::UpdateDummyAim()
 		const float Len = length(Offset);
 		if(Len < 0.0001f)
 			continue;
-		// pick the dummy closest to the direction you are currently aiming
 		const float Dot = dot(Offset / Len, CurrentDir);
 		if(Dot > BestDot)
 		{
 			BestDot = Dot;
-			BestId = ClientId;
-			BestOffset = Offset;
+			Out = Offset;
+			Found = true;
 		}
 	}
-	if(BestId < 0)
-		return;
+	if(Found && (int)Out.x == 0 && (int)Out.y == 0)
+		Out.x = Out.x < 0.0f ? -1.0f : 1.0f;
+	return Found;
+}
 
-	// put the cursor on the dummy, clamped to the max mouse distance (direction is what matters for shooting)
-	const float MaxDist = GetMaxMouseDistance();
-	const float Len = length(BestOffset);
-	if(MaxDist > 0.0f && Len > MaxDist)
-		BestOffset = BestOffset / Len * MaxDist;
-	m_aMousePos[Self] = BestOffset;
+// true if the fire counter went through a new press between Last and New
+static bool FirePressed(int Last, int New)
+{
+	const int Diff = New - Last;
+	return Diff > 0 && ((Last & 1) == 0 || Diff >= 2);
 }
 
 int CControls::SnapInput(int *pData)
 {
-	UpdateDummyAim();
 	// update player state
 	if(GameClient()->m_Chat.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_CHATTING;
@@ -331,6 +329,23 @@ int CControls::SnapInput(int *pData)
 		if(!m_aInputData[g_Config.m_ClDummy].m_TargetX && !m_aInputData[g_Config.m_ClDummy].m_TargetY)
 			m_aInputData[g_Config.m_ClDummy].m_TargetX = 1;
 
+		// TClient: training aim-snap - only the input carrying a new fire press aims at the dummy,
+		// the next input goes straight back to the real cursor
+		{
+			vec2 DummyOffset;
+			if(FirePressed(m_aLastData[g_Config.m_ClDummy].m_Fire, m_aInputData[g_Config.m_ClDummy].m_Fire) && GetDummyAimOffset(DummyOffset))
+			{
+				m_aInputData[g_Config.m_ClDummy].m_TargetX = (int)DummyOffset.x;
+				m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)DummyOffset.y;
+				m_DummyAimSnapped = true;
+			}
+			else if(m_DummyAimSnapped)
+			{
+				m_DummyAimSnapped = false;
+				m_ForceSendAfterSnap = true;
+			}
+		}
+
 		// set direction
 		m_aInputData[g_Config.m_ClDummy].m_Direction = 0;
 		if(m_aInputDirectionLeft[g_Config.m_ClDummy] && !m_aInputDirectionRight[g_Config.m_ClDummy])
@@ -401,6 +416,8 @@ int CControls::SnapInput(int *pData)
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
 		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
+		Send = Send || m_DummyAimSnapped || m_ForceSendAfterSnap;
+		m_ForceSendAfterSnap = false;
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
@@ -442,9 +459,6 @@ void CControls::OnRender()
 				m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = Weapon + 1;
 		}
 	}
-
-	// TClient: training aim-lock on own dummy
-	UpdateDummyAim();
 
 	// update target pos
 	if(GameClient()->m_Snap.m_pGameInfoObj && !GameClient()->m_Snap.m_SpecInfo.m_Active)
@@ -617,6 +631,14 @@ bool CControls::CheckNewInput()
 		{
 			TestInput.m_TargetX = (int)m_aMousePos[Dummy].x;
 			TestInput.m_TargetY = (int)m_aMousePos[Dummy].y;
+
+			// TClient: predict the aim-snap shot toward the dummy too
+			vec2 DummyOffset;
+			if(Dummy == g_Config.m_ClDummy && FirePressed(m_aFastInput[Dummy].m_Fire, TestInput.m_Fire) && GetDummyAimOffset(DummyOffset))
+			{
+				TestInput.m_TargetX = (int)DummyOffset.x;
+				TestInput.m_TargetY = (int)DummyOffset.y;
+			}
 		}
 		else
 		{
