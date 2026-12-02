@@ -395,7 +395,29 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 		if(GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
 			continue;
 		const vec2 TargetPos = GameClient()->m_aClients[ClientId].m_RenderPos;
-		const vec2 Offset = TargetPos - LocalPos;
+
+		// target velocity from snap (units/tick, same as fixed-point physics)
+		const CNetObj_Character &CurSnap = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur;
+		// VelX/VelY are stored as 1/256 units per tick in the snap
+		const vec2 SnapVel = vec2(CurSnap.m_VelX, CurSnap.m_VelY) / 256.0f;
+
+		// pick lead target: iterate a couple of time steps to converge
+		vec2 LeadPos = TargetPos;
+		for(int Iter = 0; Iter < 3; Iter++)
+		{
+			const float Dist = distance(LocalPos, LeadPos);
+			float FlightTime = 0.0f;
+			if(Weapon == WEAPON_GUN)
+				FlightTime = Dist / (Tuning.m_GunSpeed > 0.0001f ? Tuning.m_GunSpeed : 2200.0f);
+			else if(Weapon == WEAPON_GRENADE)
+				FlightTime = Dist / (Tuning.m_GrenadeSpeed > 0.0001f ? Tuning.m_GrenadeSpeed : 1500.0f);
+			// laser and hammer are essentially instant, no leading needed
+			if(FlightTime < 0.001f)
+				break;
+			LeadPos = TargetPos + SnapVel * (FlightTime * SERVER_TICK_SPEED);
+		}
+
+		const vec2 Offset = LeadPos - LocalPos;
 		const float Len = length(Offset);
 		if(Len < 0.0001f)
 			continue;
@@ -403,8 +425,12 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 		if(Dot <= BestDot)
 			continue;
 		vec2 ShotDir;
-		if(!FindShotDirection(Collision(), Tuning, Weapon, LocalPos, TargetPos, ShotDir))
-			continue;
+		if(!FindShotDirection(Collision(), Tuning, Weapon, LocalPos, LeadPos, ShotDir))
+		{
+			// fall back to unled position if led position is unreachable
+			if(!FindShotDirection(Collision(), Tuning, Weapon, LocalPos, TargetPos, ShotDir))
+				continue;
+		}
 		BestDot = Dot;
 		Out = ShotDir * 4096.0f;
 		Found = true;

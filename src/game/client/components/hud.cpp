@@ -1609,6 +1609,76 @@ void CHud::RenderAimSnapIndicator()
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 }
 
+void CHud::RenderMinimap()
+{
+	if(!g_Config.m_TcMinimap)
+		return;
+	if(GameClient()->m_Snap.m_LocalClientId < 0)
+		return;
+
+	const int MapW = Collision()->GetWidth();
+	const int MapH = Collision()->GetHeight();
+	if(MapW <= 0 || MapH <= 0)
+		return;
+
+	// draw in top-right corner
+	const float Pad = 5.0f;
+	const float MaxDim = 90.0f; // max minimap side in HUD units
+	const float AspectMap = (float)MapW / (float)MapH;
+	float MmW, MmH;
+	if(AspectMap >= 1.0f)
+	{
+		MmW = MaxDim;
+		MmH = MaxDim / AspectMap;
+	}
+	else
+	{
+		MmH = MaxDim;
+		MmW = MaxDim * AspectMap;
+	}
+	const float MmX = m_Width - MmW - Pad;
+	const float MmY = Pad;
+
+	// background
+	Graphics()->DrawRect(MmX, MmY, MmW, MmH, ColorRGBA(0.0f, 0.0f, 0.0f, 0.55f), IGraphics::CORNER_ALL, 2.0f);
+
+	const float ScaleX = MmW / (float)(MapW * 32);
+	const float ScaleY = MmH / (float)(MapH * 32);
+
+	const int SelfId = GameClient()->m_Snap.m_LocalClientId;
+
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if(!GameClient()->m_Snap.m_aCharacters[i].m_Active)
+			continue;
+		const vec2 Pos = GameClient()->m_aClients[i].m_RenderPos;
+		const float Dx = Pos.x * ScaleX;
+		const float Dy = Pos.y * ScaleY;
+		const float DotX = MmX + Dx;
+		const float DotY = MmY + Dy;
+		if(DotX < MmX || DotX > MmX + MmW || DotY < MmY || DotY > MmY + MmH)
+			continue;
+
+		ColorRGBA DotColor;
+		if(i == SelfId)
+			DotColor = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f); // self = white
+		else
+		{
+			// same team = green, enemy = red, unassigned = yellow
+			const int SelfTeam = GameClient()->m_aClients[SelfId].m_Team;
+			const int OtherTeam = GameClient()->m_aClients[i].m_Team;
+			if(SelfTeam != TEAM_SPECTATORS && OtherTeam != TEAM_SPECTATORS && SelfTeam == OtherTeam)
+				DotColor = ColorRGBA(0.3f, 1.0f, 0.3f, 1.0f);
+			else if(OtherTeam == TEAM_SPECTATORS)
+				DotColor = ColorRGBA(0.6f, 0.6f, 0.6f, 0.6f);
+			else
+				DotColor = ColorRGBA(1.0f, 0.35f, 0.35f, 1.0f);
+		}
+		const float R = (i == SelfId) ? 2.5f : 1.8f;
+		Graphics()->DrawRect(DotX - R, DotY - R, R * 2.0f, R * 2.0f, DotColor, IGraphics::CORNER_ALL, R);
+	}
+}
+
 inline int CHud::GetDigitsIndex(int Value, int Max)
 {
 	if(Value < 0)
@@ -2072,6 +2142,7 @@ void CHud::OnRender()
 			RenderScoreHud();
 		RenderDummyActions();
 		RenderAimSnapIndicator();
+		RenderMinimap();
 		RenderWarmupTimer();
 		RenderTextInfo();
 		GameClient()->m_TClient.RenderCenterLines();

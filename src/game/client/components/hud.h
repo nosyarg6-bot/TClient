@@ -83,6 +83,7 @@ class CHud : public CComponent
 	void RenderAimSnapIndicator();
 	int m_AimSnapLastState = -1;
 	int64_t m_AimSnapChangeTime = 0;
+	void RenderMinimap();
 	void RenderMovementInformation();
 
 	void UpdateMovementInformationTextContainer(STextContainerIndex &TextContainer, float FontSize, float Value, float &PrevValue);
