@@ -59,6 +59,9 @@ public:
 	bool GetDummyAimOffset(vec2 &Out) const;
 	bool m_DummyAimSnapped = false;
 	bool m_ForceSendAfterSnap = false;
+	bool m_DummyAimPending = false;
+	int m_DummyAimAttackTick = 0;
+	int64_t m_DummyAimStartTime = 0;
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 	bool CheckNewInput();

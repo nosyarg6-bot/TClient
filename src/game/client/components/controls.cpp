@@ -329,14 +329,34 @@ int CControls::SnapInput(int *pData)
 		if(!m_aInputData[g_Config.m_ClDummy].m_TargetX && !m_aInputData[g_Config.m_ClDummy].m_TargetY)
 			m_aInputData[g_Config.m_ClDummy].m_TargetX = 1;
 
-		// TClient: training aim-snap - only the input carrying a new fire press aims at the dummy,
-		// the next input goes straight back to the real cursor
+		// TClient: training aim-snap. From a new fire press until the shot actually happens
+		// (attack tick changes), or until fire is released, aim at the dummy; then go straight back
+		// to the real cursor. Holding the aim until the shot covers clicks made while reloading,
+		// where the server fires a few ticks later instead of on the click itself.
 		{
-			vec2 DummyOffset;
-			if(FirePressed(m_aLastData[g_Config.m_ClDummy].m_Fire, m_aInputData[g_Config.m_ClDummy].m_Fire) && GetDummyAimOffset(DummyOffset))
+			const int Self = g_Config.m_ClDummy;
+			const CNetObj_Character *pLocalChar = GameClient()->m_Snap.m_pLocalCharacter;
+			const bool Pressed = FirePressed(m_aLastData[Self].m_Fire, m_aInputData[Self].m_Fire);
+			if(Pressed && pLocalChar)
 			{
-				m_aInputData[g_Config.m_ClDummy].m_TargetX = (int)DummyOffset.x;
-				m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)DummyOffset.y;
+				m_DummyAimPending = true;
+				m_DummyAimAttackTick = pLocalChar->m_AttackTick;
+				m_DummyAimStartTime = time_get();
+			}
+			else if(m_DummyAimPending)
+			{
+				const bool Released = (m_aInputData[Self].m_Fire & 1) == 0;
+				const bool Fired = pLocalChar && pLocalChar->m_AttackTick != m_DummyAimAttackTick;
+				const bool TimedOut = time_get() > m_DummyAimStartTime + time_freq() * 2;
+				if(Released || Fired || TimedOut || !pLocalChar)
+					m_DummyAimPending = false;
+			}
+
+			vec2 DummyOffset;
+			if((Pressed || m_DummyAimPending) && GetDummyAimOffset(DummyOffset))
+			{
+				m_aInputData[Self].m_TargetX = (int)DummyOffset.x;
+				m_aInputData[Self].m_TargetY = (int)DummyOffset.y;
 				m_DummyAimSnapped = true;
 			}
 			else if(m_DummyAimSnapped)
@@ -634,7 +654,7 @@ bool CControls::CheckNewInput()
 
 			// TClient: predict the aim-snap shot toward the dummy too
 			vec2 DummyOffset;
-			if(Dummy == g_Config.m_ClDummy && FirePressed(m_aFastInput[Dummy].m_Fire, TestInput.m_Fire) && GetDummyAimOffset(DummyOffset))
+			if(Dummy == g_Config.m_ClDummy && (FirePressed(m_aFastInput[Dummy].m_Fire, TestInput.m_Fire) || m_DummyAimPending) && GetDummyAimOffset(DummyOffset))
 			{
 				TestInput.m_TargetX = (int)DummyOffset.x;
 				TestInput.m_TargetY = (int)DummyOffset.y;
