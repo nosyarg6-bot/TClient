@@ -357,8 +357,8 @@ static bool FindShotDirection(const CCollision *pCollision, const CTuningParams 
 	return true;
 }
 
-// Offset to aim at your own dummy (never other players). Picks the dummy closest to the
-// direction you are currently aiming among those a shot can actually reach.
+// Aim at the player (any client, not just own dummy) whose position is closest to the
+// direction the cursor is facing and can be reached by a shot. Skips self.
 bool CControls::GetDummyAimOffset(vec2 &Out)
 {
 	if(!g_Config.m_TcAimDummy)
@@ -376,6 +376,7 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 	}
 
 	const int Self = g_Config.m_ClDummy;
+	const int SelfClientId = GameClient()->m_Snap.m_LocalClientId;
 	const vec2 LocalPos = GameClient()->m_LocalCharacterPos;
 	const vec2 CurrentAim = m_aMousePos[Self];
 	const float CurrentLen = length(CurrentAim);
@@ -385,14 +386,13 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 
 	bool Found = false;
 	float BestDot = -2.0f;
-	for(int i = 0; i < NUM_DUMMIES; i++)
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 	{
-		if(i == Self)
+		if(ClientId == SelfClientId)
 			continue;
-		const int ClientId = GameClient()->m_aLocalIds[i];
-		if(ClientId < 0 || ClientId == GameClient()->m_Snap.m_LocalClientId)
+		if(!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
 			continue;
-		if(!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active || GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
+		if(GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
 			continue;
 		const vec2 TargetPos = GameClient()->m_aClients[ClientId].m_RenderPos;
 		const vec2 Offset = TargetPos - LocalPos;
