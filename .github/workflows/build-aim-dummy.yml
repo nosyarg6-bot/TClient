@@ -5,6 +5,9 @@ on:
   push:
     branches: [aim-dummy]
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -33,3 +36,14 @@ jobs:
       with:
         name: TClient-aim-dummy-win64
         path: release/DDNet.exe
+
+    - name: Publish DDNet.exe to build-output branch
+      shell: bash
+      run: |
+        mkdir out && cp release/DDNet.exe out/ && cd out
+        git init -q -b build-output
+        git config user.name "github-actions"
+        git config user.email "github-actions@users.noreply.github.com"
+        git add DDNet.exe
+        git commit -qm "DDNet.exe from ${GITHUB_SHA}"
+        git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" build-output
