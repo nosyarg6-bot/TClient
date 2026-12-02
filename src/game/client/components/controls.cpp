@@ -401,17 +401,31 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 		// VelX/VelY are stored as 1/256 units per tick in the snap
 		const vec2 SnapVel = vec2(CurSnap.m_VelX, CurSnap.m_VelY) / 256.0f;
 
-		// pick lead target: iterate a couple of time steps to converge
+		// iterative leading: estimate flight time, offset target, repeat to converge
 		vec2 LeadPos = TargetPos;
-		for(int Iter = 0; Iter < 3; Iter++)
+		for(int Iter = 0; Iter < 4; Iter++)
 		{
-			const float Dist = distance(LocalPos, LeadPos);
 			float FlightTime = 0.0f;
 			if(Weapon == WEAPON_GUN)
+			{
+				const float Dist = distance(LocalPos, LeadPos);
 				FlightTime = Dist / (Tuning.m_GunSpeed > 0.0001f ? Tuning.m_GunSpeed : 2200.0f);
+			}
 			else if(Weapon == WEAPON_GRENADE)
+			{
+				const float Dist = distance(LocalPos, LeadPos);
 				FlightTime = Dist / (Tuning.m_GrenadeSpeed > 0.0001f ? Tuning.m_GrenadeSpeed : 1500.0f);
-			// laser and hammer are essentially instant, no leading needed
+			}
+			else if(Weapon == WEAPON_LASER || Weapon == WEAPON_SHOTGUN)
+			{
+				// laser travels full segment in one tick; delay comes from bounce pauses
+				// direct hit (0 bounces) is same-tick, no lead needed
+				const vec2 Dir = normalize(LeadPos - LocalPos);
+				const int Bounces = ShotCost(Collision(), Tuning, Weapon, LocalPos, Dir, LeadPos);
+				if(Bounces > 0)
+					FlightTime = Bounces * (Tuning.m_LaserBounceDelay / 1000.0f);
+			}
+			// hammer: instant
 			if(FlightTime < 0.001f)
 				break;
 			LeadPos = TargetPos + SnapVel * (FlightTime * SERVER_TICK_SPEED);
