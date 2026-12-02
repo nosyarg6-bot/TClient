@@ -181,8 +181,60 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	}
 }
 
+// Training aim-lock: points your aim at your own dummy (never at other players)
+void CControls::UpdateDummyAim()
+{
+	if(!g_Config.m_TcAimDummy)
+		return;
+	if(GameClient()->m_Snap.m_SpecInfo.m_Active || !GameClient()->m_Snap.m_pLocalCharacter)
+		return;
+
+	const int Self = g_Config.m_ClDummy;
+	const vec2 LocalPos = GameClient()->m_LocalCharacterPos;
+	const vec2 CurrentAim = m_aMousePos[Self];
+	const float CurrentLen = length(CurrentAim);
+	const vec2 CurrentDir = CurrentLen > 0.0001f ? CurrentAim / CurrentLen : vec2(1.0f, 0.0f);
+
+	// Candidates are only your own connected tees other than the one you are controlling.
+	int BestId = -1;
+	float BestDot = -2.0f;
+	vec2 BestOffset(0.0f, 0.0f);
+	for(int i = 0; i < NUM_DUMMIES; i++)
+	{
+		if(i == Self)
+			continue;
+		const int ClientId = GameClient()->m_aLocalIds[i];
+		if(ClientId < 0 || ClientId == GameClient()->m_Snap.m_LocalClientId)
+			continue;
+		if(!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active || GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
+			continue;
+		const vec2 Offset = GameClient()->m_aClients[ClientId].m_RenderPos - LocalPos;
+		const float Len = length(Offset);
+		if(Len < 0.0001f)
+			continue;
+		// pick the dummy closest to the direction you are currently aiming
+		const float Dot = dot(Offset / Len, CurrentDir);
+		if(Dot > BestDot)
+		{
+			BestDot = Dot;
+			BestId = ClientId;
+			BestOffset = Offset;
+		}
+	}
+	if(BestId < 0)
+		return;
+
+	// put the cursor on the dummy, clamped to the max mouse distance (direction is what matters for shooting)
+	const float MaxDist = GetMaxMouseDistance();
+	const float Len = length(BestOffset);
+	if(MaxDist > 0.0f && Len > MaxDist)
+		BestOffset = BestOffset / Len * MaxDist;
+	m_aMousePos[Self] = BestOffset;
+}
+
 int CControls::SnapInput(int *pData)
 {
+	UpdateDummyAim();
 	// update player state
 	if(GameClient()->m_Chat.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_CHATTING;
@@ -390,6 +442,9 @@ void CControls::OnRender()
 				m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = Weapon + 1;
 		}
 	}
+
+	// TClient: training aim-lock on own dummy
+	UpdateDummyAim();
 
 	// update target pos
 	if(GameClient()->m_Snap.m_pGameInfoObj && !GameClient()->m_Snap.m_SpecInfo.m_Active)

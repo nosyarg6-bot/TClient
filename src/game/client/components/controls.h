@@ -56,6 +56,7 @@ public:
 	virtual void OnPlayerDeath();
 
 	int SnapInput(int *pData);
+	void UpdateDummyAim();
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 	bool CheckNewInput();
