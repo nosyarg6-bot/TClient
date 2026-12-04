@@ -3167,6 +3167,34 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		}
 	}
 
+	// ---- Disable VPN button ----
+	{
+		CUIRect Row;
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+
+		static CButtonContainer s_DisableBtn;
+		if(DoButton_Menu(&s_DisableBtn, TCLocalize("Disable VPN"), 0, &Row))
+		{
+			// Cancel any in-flight switch / reconnect state
+			s_WaitingForIpChange = false;
+			s_aPreSwitchIp[0] = '\0';
+			s_aReconnectServer[0] = '\0';
+			s_pIpTask = nullptr;
+			g_Config.m_TcVpnLast = -1;
+			ConfigManager()->Save();
+
+			// Tear down all WireGuard tunnels via vpnswitch.bat disable
+			const char *apArgs[] = {"/c", g_Config.m_TcVpnScript, "disable"};
+			process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apArgs, 3);
+
+			str_copy(s_aCurrentIp, "VPN disabled", sizeof(s_aCurrentIp));
+			log_info("vpn", "VPN disabled — tearing down all tunnels");
+
+			// Re-fetch real IP after a short delay (next Refresh press will get it)
+		}
+	}
+
 	// ---- Current IP row ----
 	{
 		CUIRect Row, IpLabel, RefreshBtn;
