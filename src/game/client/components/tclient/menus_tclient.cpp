@@ -2973,42 +2973,75 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		Http()->Run(s_pIpTask);
 	}
 
-	// Collect completed fetch
+	// ---- Reconnect / IP-change-wait state ----
+	// s_aPreSwitchIp: IP captured at the moment the switch button was pressed.
+	// s_aReconnectServer: server to reconnect to once IP changes.
+	// s_WaitingForIpChange: true while we're polling for a new IP post-switch.
+	// s_SwitchDeadline: give up polling after this timestamp.
+	// s_NextPollAt: earliest time to fire the next poll request.
+	static char s_aPreSwitchIp[64] = "";
+	static char s_aReconnectServer[256] = "";
+	static bool s_WaitingForIpChange = false;
+	static int64_t s_SwitchDeadline = 0;
+	static int64_t s_NextPollAt = 0;
+
+	// Collect completed fetch (display + IP-change detection)
 	if(s_pIpTask && s_pIpTask->Done())
 	{
+		char aFetched[64] = "";
 		if(s_pIpTask->State() == EHttpState::DONE)
 		{
 			unsigned char *pResult;
 			size_t ResultLength;
 			s_pIpTask->Result(&pResult, &ResultLength);
-			size_t Len = minimum(ResultLength, sizeof(s_aCurrentIp) - 1);
-			mem_copy(s_aCurrentIp, pResult, Len);
-			s_aCurrentIp[Len] = '\0';
-			// strip any trailing whitespace/newline
-			for(int i = (int)Len - 1; i >= 0 && (s_aCurrentIp[i] == '\n' || s_aCurrentIp[i] == '\r' || s_aCurrentIp[i] == ' '); i--)
-				s_aCurrentIp[i] = '\0';
+			size_t Len = minimum(ResultLength, sizeof(aFetched) - 1);
+			mem_copy(aFetched, pResult, Len);
+			aFetched[Len] = '\0';
+			for(int i = (int)Len - 1; i >= 0 && (aFetched[i] == '\n' || aFetched[i] == '\r' || aFetched[i] == ' '); i--)
+				aFetched[i] = '\0';
+			str_copy(s_aCurrentIp, aFetched, sizeof(s_aCurrentIp));
 		}
 		else
 		{
 			str_copy(s_aCurrentIp, "fetch failed", sizeof(s_aCurrentIp));
 		}
 		s_pIpTask = nullptr;
+
+		// If we're waiting for the IP to change, check now
+		if(s_WaitingForIpChange && aFetched[0] != '\0')
+		{
+			if(str_comp(aFetched, s_aPreSwitchIp) != 0)
+			{
+				// IP changed — reconnect immediately
+				log_info("vpn", "IP changed from '%s' to '%s', reconnecting to '%s'",
+					s_aPreSwitchIp, aFetched, s_aReconnectServer);
+				s_WaitingForIpChange = false;
+				s_aPreSwitchIp[0] = '\0';
+				if(s_aReconnectServer[0] != '\0')
+					Client()->Connect(s_aReconnectServer);
+			}
+			else if(time_get() >= s_SwitchDeadline)
+			{
+				// Timed out — give up waiting, don't reconnect on old IP
+				log_info("vpn", "IP did not change after 45s (still '%s'), not reconnecting", aFetched);
+				s_WaitingForIpChange = false;
+				s_aPreSwitchIp[0] = '\0';
+				str_copy(s_aCurrentIp, "switch failed?", sizeof(s_aCurrentIp));
+			}
+			else
+			{
+				// Still old IP — schedule next poll in 3 seconds
+				s_NextPollAt = time_get() + time_freq() * 3;
+			}
+		}
 	}
 
-	// ---- Reconnect state: set on switch, cleared after connect ----
-	// s_ReconnectAt == 0 means no pending reconnect.
-	static int64_t s_ReconnectAt = 0;
-	static char s_aReconnectServer[256] = "";
-
-	// ---- Tick pending reconnect (checked every render frame) ----
-	if(s_ReconnectAt != 0 && time_get() >= s_ReconnectAt)
+	// Fire next poll if waiting and no request in flight
+	if(s_WaitingForIpChange && s_pIpTask == nullptr && time_get() >= s_NextPollAt)
 	{
-		s_ReconnectAt = 0;
-		if(s_aReconnectServer[0] != '\0')
-		{
-			log_info("vpn", "reconnecting to '%s' after tunnel switch", s_aReconnectServer);
-			Client()->Connect(s_aReconnectServer);
-		}
+		s_pIpTask = HttpGet("https://api.ipify.org");
+		s_pIpTask->Timeout(CTimeout{8000, 0, 500, 5});
+		Http()->Run(s_pIpTask);
 	}
 
 	MainView.VSplitLeft(Margin, nullptr, &MainView);
@@ -3044,17 +3077,22 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 	// Wraps process_execute and queues an IP re-fetch.
 	// pIpTask / pCurrentIp are pointers to the statics above — MSVC forbids
 	// capturing static locals in lambdas, so we pass them explicitly.
+	// LaunchScript: fire the bat, then start IP-change polling.
+	// pPreSwitchIp must already be set to the current IP before calling.
 	auto LaunchScript = [this](const char *pTunnelName,
 		std::shared_ptr<CHttpRequest> *pIpTask,
-		char *pCurrentIp, size_t IpBufSize) {
+		char *pCurrentIp, size_t IpBufSize,
+		bool *pWaitingForIpChange, int64_t *pSwitchDeadline, int64_t *pNextPollAt) {
 		char aTunnelName[128];
 		str_copy(aTunnelName, pTunnelName, sizeof(aTunnelName));
 		const char *apArgs[] = {"/c", g_Config.m_TcVpnScript, aTunnelName};
 		process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apArgs, 3);
 		str_copy(pCurrentIp, "switching...", IpBufSize);
-		*pIpTask = HttpGet("https://api.ipify.org");
-		(*pIpTask)->Timeout(CTimeout{20000, 0, 500, 5});
-		Http()->Run(*pIpTask);
+		// Cancel any in-flight request and start polling
+		*pIpTask = nullptr;
+		*pWaitingForIpChange = true;
+		*pSwitchDeadline = time_get() + time_freq() * 45;
+		*pNextPollAt = time_get() + time_freq() * 5; // give the script 5s head start
 	};
 
 	// ---- Tunnel buttons, one per comma-separated server name ----
@@ -3079,9 +3117,11 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 			if(DoButton_Menu(&s_aTunnelBtns[Idx], pTok, Active ? 1 : 0, &Row))
 			{
-				// Capture the current server BEFORE zeroing reconnect vars
+				// Capture current server and current IP before switching
 				const char *pCurrentAddr = Client()->ConnectAddressString();
 				str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
+				// Save current IP so we know when it actually changed
+				str_copy(s_aPreSwitchIp, s_aCurrentIp, sizeof(s_aPreSwitchIp));
 
 				g_Config.m_TcVpnLast = Idx;
 				ConfigManager()->Save();
@@ -3090,13 +3130,11 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 				g_Config.m_ClReconnectTimeout = 0;
 				g_Config.m_ClReconnectFull = 0;
 
-				log_info("vpn", "switching to tunnel '%s' (index %d), will reconnect to '%s' in 20s", pTok, Idx, s_aReconnectServer);
+				log_info("vpn", "switching to tunnel '%s' (index %d), pre-switch IP '%s', server '%s'",
+					pTok, Idx, s_aPreSwitchIp, s_aReconnectServer);
 
-				LaunchScript(pTok, &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp));
-
-				// Schedule reconnect 20s from now
-				if(s_aReconnectServer[0] != '\0')
-					s_ReconnectAt = time_get() + time_freq() * 20;
+				LaunchScript(pTok, &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp),
+					&s_WaitingForIpChange, &s_SwitchDeadline, &s_NextPollAt);
 			}
 
 			Idx++;
@@ -3113,20 +3151,19 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		static CButtonContainer s_RandomBtn;
 		if(DoButton_Menu(&s_RandomBtn, TCLocalize("Random"), 0, &Row))
 		{
-			// Capture current server first
+			// Capture current server and IP before switching
 			const char *pCurrentAddr = Client()->ConnectAddressString();
 			str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
+			str_copy(s_aPreSwitchIp, s_aCurrentIp, sizeof(s_aPreSwitchIp));
 
 			ConfigManager()->Save();
 			g_Config.m_ClReconnectTimeout = 0;
 			g_Config.m_ClReconnectFull = 0;
 
-			log_info("vpn", "random tunnel switch, will reconnect to '%s' in 20s", s_aReconnectServer);
+			log_info("vpn", "random tunnel switch, pre-switch IP '%s', server '%s'", s_aPreSwitchIp, s_aReconnectServer);
 
-			LaunchScript("random", &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp));
-
-			if(s_aReconnectServer[0] != '\0')
-				s_ReconnectAt = time_get() + time_freq() * 20;
+			LaunchScript("random", &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp),
+				&s_WaitingForIpChange, &s_SwitchDeadline, &s_NextPollAt);
 		}
 	}
 
@@ -3166,7 +3203,17 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
 		MainView.HSplitTop(BtnH, &Row, &MainView);
 		TextRender()->TextColor(0.7f, 0.7f, 0.7f, 1.0f);
-		Ui()->DoLabel(&Row, TCLocalize("Switch takes ~15s. Reconnects to last server automatically."), FontSize, TEXTALIGN_ML);
+		if(s_WaitingForIpChange)
+		{
+			int SecsLeft = (int)((s_SwitchDeadline - time_get()) / time_freq());
+			char aStatus[128];
+			str_format(aStatus, sizeof(aStatus), TCLocalize("Waiting for IP change... (%ds)"), SecsLeft > 0 ? SecsLeft : 0);
+			Ui()->DoLabel(&Row, aStatus, FontSize, TEXTALIGN_ML);
+		}
+		else
+		{
+			Ui()->DoLabel(&Row, TCLocalize("Switch reconnects automatically when IP changes (up to 45s)."), FontSize, TEXTALIGN_ML);
+		}
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 }
