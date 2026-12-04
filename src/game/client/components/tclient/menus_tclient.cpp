@@ -2957,6 +2957,22 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 	const float BtnH = LineSize;
 	const float LabelW = 90.0f;
 
+	// ---- Reconnect state: set on switch, cleared after connect ----
+	// s_ReconnectAt == 0 means no pending reconnect.
+	static int64_t s_ReconnectAt = 0;
+	static char s_aReconnectServer[256] = "";
+
+	// ---- Tick pending reconnect (checked every render frame) ----
+	if(s_ReconnectAt != 0 && time_get() >= s_ReconnectAt)
+	{
+		s_ReconnectAt = 0;
+		if(s_aReconnectServer[0] != '\0')
+		{
+			log_info("vpn", "reconnecting to '%s' after tunnel switch", s_aReconnectServer);
+			Client()->Connect(s_aReconnectServer);
+		}
+	}
+
 	MainView.VSplitLeft(Margin, nullptr, &MainView);
 	MainView.VSplitRight(Margin, &MainView, nullptr);
 
@@ -2976,39 +2992,35 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 			s_ScriptInput.Set(g_Config.m_TcVpnScript);
 			s_Inited = true;
 		}
-		if(s_ScriptInput.GetString() != g_Config.m_TcVpnScript)
+		// Keep edit box in sync when config changes externally (e.g. console)
+		if(str_comp(s_ScriptInput.GetString(), g_Config.m_TcVpnScript) != 0 && !Ui()->IsActive(&s_ScriptInput))
 			s_ScriptInput.Set(g_Config.m_TcVpnScript);
 
 		if(Ui()->DoEditBox(&s_ScriptInput, &EditRect, EditBoxFontSize))
 			str_copy(g_Config.m_TcVpnScript, s_ScriptInput.GetString(), sizeof(g_Config.m_TcVpnScript));
 	}
 
+	// ---- Helper: launch script via cmd.exe /c so .bat files work on Windows ----
+	// process_execute(file, window_state, arguments, num_arguments)
+	// We always pass: cmd.exe  /c  <script>  <tunnel>
+	auto LaunchScript = [this](const char *pTunnelName) {
+		char aTunnelName[128];
+		str_copy(aTunnelName, pTunnelName, sizeof(aTunnelName));
+		const char *apArgs[] = {"/c", g_Config.m_TcVpnScript, aTunnelName};
+		process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apArgs, 3);
+	};
+
 	// ---- Tunnel buttons, one per comma-separated server name ----
 	{
-		// Parse server list
 		char aBuf[1024];
 		str_copy(aBuf, g_Config.m_TcVpnServers, sizeof(aBuf));
 
-		// Count entries
-		int Count = 0;
-		{
-			char aTmp[1024];
-			str_copy(aTmp, aBuf, sizeof(aTmp));
-			char *pTok = strtok(aTmp, ",");
-			while(pTok && Count < 64)
-			{
-				Count++;
-				pTok = strtok(nullptr, ",");
-			}
-		}
-
-		// Render a button per tunnel
 		static CButtonContainer s_aTunnelBtns[64];
 		int Idx = 0;
 		char *pTok = strtok(aBuf, ",");
 		while(pTok && Idx < 64)
 		{
-			// strip whitespace
+			// strip leading whitespace
 			while(*pTok == ' ')
 				pTok++;
 
@@ -3020,24 +3032,24 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 			if(DoButton_Menu(&s_aTunnelBtns[Idx], pTok, Active ? 1 : 0, &Row))
 			{
-				// Switch to this tunnel
-				const char *pName = pTok;
+				// Capture the current server BEFORE zeroing reconnect vars
+				const char *pCurrentAddr = Client()->ConnectAddressString();
+				str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
+
 				g_Config.m_TcVpnLast = Idx;
 				Config()->Save();
 
-				// Suppress instant reconnect to old server
+				// Suppress instant auto-reconnect to the old (now-wrong-IP) server
 				g_Config.m_ClReconnectTimeout = 0;
 				g_Config.m_ClReconnectFull = 0;
 
-				// Save current server address for reconnect after switch
-				char aServer[256];
-				str_copy(aServer, Client()->ConnectAddressString(), sizeof(aServer));
+				log_info("vpn", "switching to tunnel '%s' (index %d), will reconnect to '%s' in 20s", pTok, Idx, s_aReconnectServer);
 
-				log_info("vpn", "switching to tunnel '%s' (index %d), server '%s'", pName, Idx, aServer);
+				LaunchScript(pTok);
 
-				// Launch the script asynchronously: script <tunnel-name>
-				const char *apArgs[] = {pName};
-				process_execute(g_Config.m_TcVpnScript, EShellExecuteWindowState::BACKGROUND, apArgs, 1);
+				// Schedule reconnect 20s from now
+				if(s_aReconnectServer[0] != '\0')
+					s_ReconnectAt = time_get() + time_freq() * 20;
 			}
 
 			Idx++;
@@ -3054,31 +3066,20 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		static CButtonContainer s_RandomBtn;
 		if(DoButton_Menu(&s_RandomBtn, TCLocalize("Random"), 0, &Row))
 		{
-			// Count entries to pick one
-			char aBuf[1024];
-			str_copy(aBuf, g_Config.m_TcVpnServers, sizeof(aBuf));
-			int Count = 0;
-			char *pTok = strtok(aBuf, ",");
-			while(pTok && Count < 64)
-			{
-				Count++;
-				pTok = strtok(nullptr, ",");
-			}
-			if(Count > 0)
-			{
-				// Pick random index
-				int Pick = rand() % Count;
-				g_Config.m_TcVpnLast = Pick;
-				Config()->Save();
+			// Capture current server first
+			const char *pCurrentAddr = Client()->ConnectAddressString();
+			str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
 
-				g_Config.m_ClReconnectTimeout = 0;
-				g_Config.m_ClReconnectFull = 0;
+			Config()->Save();
+			g_Config.m_ClReconnectTimeout = 0;
+			g_Config.m_ClReconnectFull = 0;
 
-				log_info("vpn", "random switch requested, passing 'random' to script");
+			log_info("vpn", "random tunnel switch, will reconnect to '%s' in 20s", s_aReconnectServer);
 
-				const char *apArgs[] = {"random"};
-				process_execute(g_Config.m_TcVpnScript, EShellExecuteWindowState::BACKGROUND, apArgs, 1);
-			}
+			LaunchScript("random");
+
+			if(s_aReconnectServer[0] != '\0')
+				s_ReconnectAt = time_get() + time_freq() * 20;
 		}
 	}
 
