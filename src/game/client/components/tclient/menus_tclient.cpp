@@ -2993,7 +2993,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 			s_Inited = true;
 		}
 		// Keep edit box in sync when config changes externally (e.g. console)
-		if(str_comp(s_ScriptInput.GetString(), g_Config.m_TcVpnScript) != 0 && !Ui()->IsActive(&s_ScriptInput))
+		if(str_comp(s_ScriptInput.GetString(), g_Config.m_TcVpnScript) != 0 && !s_ScriptInput.IsActive())
 			s_ScriptInput.Set(g_Config.m_TcVpnScript);
 
 		if(Ui()->DoEditBox(&s_ScriptInput, &EditRect, EditBoxFontSize))
@@ -3037,7 +3037,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 				str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
 
 				g_Config.m_TcVpnLast = Idx;
-				Config()->Save();
+				ConfigManager()->Save();
 
 				// Suppress instant auto-reconnect to the old (now-wrong-IP) server
 				g_Config.m_ClReconnectTimeout = 0;
@@ -3070,7 +3070,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 			const char *pCurrentAddr = Client()->ConnectAddressString();
 			str_copy(s_aReconnectServer, (pCurrentAddr != nullptr) ? pCurrentAddr : "", sizeof(s_aReconnectServer));
 
-			Config()->Save();
+			ConfigManager()->Save();
 			g_Config.m_ClReconnectTimeout = 0;
 			g_Config.m_ClReconnectFull = 0;
 
