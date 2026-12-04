@@ -394,15 +394,16 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			continue;
 		if(GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
 			continue;
-		// Use antiping-predicted position when available — it already accounts for ping lag.
-		// Fall back to render pos (interpolated snap) otherwise.
+		// Use antiping-predicted position when available — already ping-corrected.
+		// Fall back to render pos (interpolated snap, ~current) otherwise.
+		// Both are good starting positions; we do NOT add snap-lag on top because
+		// render pos is already interpolated forward from the raw snap.
 		const bool UseAntiPing = GameClient()->AntiPingPlayers();
 		vec2 TargetPos;
 		vec2 TargetVel;
 		if(UseAntiPing)
 		{
 			TargetPos = GameClient()->m_aClients[ClientId].m_ImprovedPredPos;
-			// Predicted core velocity is in units/tick (fixed-point physics)
 			TargetVel = GameClient()->m_aClients[ClientId].m_Predicted.m_Vel;
 		}
 		else
@@ -411,20 +412,20 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			// Snap velocity: VelX/VelY stored as 1/256 units per tick
 			const CNetObj_Character &CurSnap = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur;
 			TargetVel = vec2(CurSnap.m_VelX, CurSnap.m_VelY) / 256.0f;
-
-			// Without antiping, the snap position is delayed by ~ping/2 ticks.
-			// Fast-forward the target from snap time to "now" so we're aiming at
-			// where they actually are, not where they were when the server sent the snap.
-			const CNetObj_PlayerInfo *pLocalInfo = GameClient()->m_Snap.m_apPlayerInfos[GameClient()->m_Snap.m_LocalClientId];
-			if(pLocalInfo && pLocalInfo->m_Latency > 0)
-			{
-				// Latency is round-trip in ms; snap age is half that (one-way)
-				const float SnapAgeTicks = (pLocalInfo->m_Latency * 0.5f / 1000.0f) * SERVER_TICK_SPEED;
-				TargetPos += TargetVel * SnapAgeTicks;
-			}
 		}
 
-		// iterative leading: estimate flight time, offset target, repeat to converge
+		// Input latency: our click takes ping/2 ms to reach the server.
+		// The shot fires that many ticks later than we clicked, so the target
+		// will have moved that much more by the time the shot actually spawns.
+		// Add this to flight time so we lead for total server-side travel time.
+		float InputLatencyTicks = 0.0f;
+		{
+			const CNetObj_PlayerInfo *pLocalInfo = GameClient()->m_Snap.m_apPlayerInfos[GameClient()->m_Snap.m_LocalClientId];
+			if(pLocalInfo && pLocalInfo->m_Latency > 0)
+				InputLatencyTicks = (pLocalInfo->m_Latency * 0.5f / 1000.0f) * SERVER_TICK_SPEED;
+		}
+
+		// iterative leading: estimate total time-to-impact (flight + input lag), repeat to converge
 		vec2 LeadPos = TargetPos;
 		for(int Iter = 0; Iter < 4; Iter++)
 		{
@@ -441,23 +442,20 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			}
 			else if(Weapon == WEAPON_LASER || Weapon == WEAPON_SHOTGUN)
 			{
-				// For laser/shotgun, find the actual wall-bounce path to the led position,
-				// then derive bounce count from that path — straight-line direction is wrong
-				// for bounced shots.
+				// Find the actual wall-bounce path, then derive bounce count from it.
 				vec2 BounceDir;
 				if(FindShotDirection(Collision(), Tuning, Weapon, LocalPos, LeadPos, BounceDir))
 				{
 					const int Bounces = ShotCost(Collision(), Tuning, Weapon, LocalPos, BounceDir, LeadPos);
 					if(Bounces > 0)
 						FlightTime = Bounces * (Tuning.m_LaserBounceDelay / 1000.0f);
-					// 0 bounces = direct hit, same tick, no lead needed
 				}
-				// if no path found yet, stay on current LeadPos and try again next iter
 			}
-			// hammer: instant
-			if(FlightTime < 0.001f)
+			// hammer: instant, no lead needed even with ping
+			const float TotalTimeTicks = FlightTime * SERVER_TICK_SPEED + InputLatencyTicks;
+			if(TotalTimeTicks < 0.5f)
 				break;
-			LeadPos = TargetPos + TargetVel * (FlightTime * SERVER_TICK_SPEED);
+			LeadPos = TargetPos + TargetVel * TotalTimeTicks;
 		}
 
 		const vec2 Offset = LeadPos - LocalPos;
