@@ -142,6 +142,8 @@ void CChat::Reset()
 	m_PendingChatCounter = 0;
 	m_LastChatSend = 0;
 	m_CurrentLine = 0;
+	m_aPracticeBypassCmd[0] = '\0';
+	m_PracticeBypassTick = -1;
 	m_IsInputCensored = false;
 	m_EditingNewLine = true;
 	m_ServerSupportsCommandInfo = false;
@@ -1272,6 +1274,16 @@ void CChat::OnRender()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
+	// tc_bypass_practice: send deferred practice command after /practice is processed
+	if(m_PracticeBypassTick >= 0 && Client()->GameTick(g_Config.m_ClDummy) >= m_PracticeBypassTick && m_aPracticeBypassCmd[0] != '\0')
+	{
+		char aCmd[512];
+		str_copy(aCmd, m_aPracticeBypassCmd, sizeof(aCmd));
+		m_aPracticeBypassCmd[0] = '\0';
+		m_PracticeBypassTick = -1;
+		SendChat(0, aCmd);
+	}
+
 	// send pending chat messages
 	if(m_PendingChatCounter > 0 && m_LastChatSend + time_freq() < time())
 	{
@@ -1509,11 +1521,14 @@ void CChat::SendChat(int Team, const char *pLine)
 			(GameClient()->m_Snap.m_aCharacters[LocalClientId].m_ExtendedData.m_Flags & CHARACTERFLAG_PRACTICE_MODE) != 0;
 		if(!InPractice)
 		{
-			// send /practice first so the server enables practice mode, then queue the actual command
+			// send /practice, then defer actual command 3 ticks so server processes it first
 			CNetMsg_Cl_Say PracMsg;
 			PracMsg.m_Team = 0;
 			PracMsg.m_pMessage = "/practice";
 			Client()->SendPackMsgActive(&PracMsg, MSGFLAG_VITAL);
+			str_copy(m_aPracticeBypassCmd, pLine, sizeof(m_aPracticeBypassCmd));
+			m_PracticeBypassTick = Client()->GameTick(g_Config.m_ClDummy) + 3;
+			return; // don't send now — deferred send handles it
 		}
 	}
 

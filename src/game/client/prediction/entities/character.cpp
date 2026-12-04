@@ -1346,15 +1346,26 @@ void CCharacter::ResetPrediction()
 
 void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, bool IsLocal)
 {
-	m_Core.Read((const CNetObj_CharacterCore *)pChar);
+	const bool FreezeBypass = IsLocal && g_Config.m_TcBypassFreeze;
+
+	if(FreezeBypass)
+	{
+		// preserve predicted pos/vel — don't let snap reset them
+		const vec2 SavedPos = m_Core.m_Pos;
+		const vec2 SavedVel = m_Core.m_Vel;
+		m_Core.Read((const CNetObj_CharacterCore *)pChar);
+		m_Core.m_Pos = SavedPos;
+		m_Core.m_Vel = SavedVel;
+	}
+	else
+	{
+		m_Core.Read((const CNetObj_CharacterCore *)pChar);
+	}
 	m_IsLocal = IsLocal;
 
 	if(pExtended)
 	{
 		SetSolo(pExtended->m_Flags & CHARACTERFLAG_SOLO);
-		// tc_bypass_freeze: make local prediction treat us as super so freeze
-		// input blocks are skipped. Server still sees us frozen — training only.
-		const bool FreezeBypass = IsLocal && g_Config.m_TcBypassFreeze;
 		SetSuper((pExtended->m_Flags & CHARACTERFLAG_SUPER) || FreezeBypass);
 
 		m_TeleCheckpoint = pExtended->m_TeleCheckpoint;
@@ -1390,7 +1401,15 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 
 		m_Core.ReadDDNet(pExtended);
 
-		if(!GameWorld()->m_WorldConfig.m_PredictFreeze)
+		if(FreezeBypass)
+		{
+			// ReadDDNet overwrites super/freeze from snap — re-apply bypass
+			m_Core.m_Super = true;
+			m_FreezeTime = 0;
+			m_Core.m_DeepFrozen = false;
+			m_Core.m_LiveFrozen = false;
+		}
+		else if(!GameWorld()->m_WorldConfig.m_PredictFreeze)
 		{
 			Unfreeze();
 		}
