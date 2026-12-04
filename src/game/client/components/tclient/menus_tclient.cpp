@@ -3167,6 +3167,27 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		}
 	}
 
+	// ---- New Client ID button ----
+	{
+		CUIRect Row;
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+
+		static CButtonContainer s_NewIdBtn;
+		if(DoButton_Menu(&s_NewIdBtn, TCLocalize("New Client ID"), 0, &Row))
+		{
+			// Reconnect to same server — ConnectionId is re-randomized on every Connect()
+			const char *pCurrentAddr = Client()->ConnectAddressString();
+			if(pCurrentAddr && pCurrentAddr[0] != '\0')
+			{
+				char aSaved[256];
+				str_copy(aSaved, pCurrentAddr, sizeof(aSaved));
+				Client()->Connect(aSaved);
+				log_info("vpn", "reconnecting to '%s' with new ConnectionId", aSaved);
+			}
+		}
+	}
+
 	// ---- Disable VPN button ----
 	{
 		CUIRect Row;

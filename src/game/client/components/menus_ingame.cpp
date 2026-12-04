@@ -654,7 +654,7 @@ void CMenus::RenderServerInfo(CUIRect MainView)
 	if(GameClient()->m_Snap.m_pLocalInfo)
 	{
 		ServerInfo.HSplitTop(FontSizeBody, &Label, &ServerInfo);
-		str_format(aBuf, sizeof(aBuf), "%s: %d", Localize("Ping"), GameClient()->m_Snap.m_pLocalInfo->m_Latency);
+		str_format(aBuf, sizeof(aBuf), "%s: %d", Localize("Ping"), maximum(0, GameClient()->m_Snap.m_pLocalInfo->m_Latency + g_Config.m_TcPingOffset));
 		Ui()->DoLabel(&Label, aBuf, FontSizeBody, TEXTALIGN_ML);
 	}
 

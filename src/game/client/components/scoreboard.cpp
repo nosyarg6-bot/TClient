@@ -812,7 +812,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 			{
 				TextRender()->TextColor(TextRender()->DefaultTextColor());
 			}
-			str_format(aBuf, sizeof(aBuf), "%d", std::clamp(pInfo->m_Latency, 0, 999));
+			str_format(aBuf, sizeof(aBuf), "%d", std::clamp(pInfo->m_Latency + g_Config.m_TcPingOffset, 0, 999));
 			TextRender()->Text(PingOffset + PingLength - TextRender()->TextWidth(FontSize, aBuf), Row.y + (Row.h - FontSize) / 2.0f, FontSize, aBuf);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 
