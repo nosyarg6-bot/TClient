@@ -287,3 +287,8 @@ MACRO_CONFIG_INT(TcUiCompactList, tc_ui_compact_list, 0, 0, 1, CFGFLAG_CLIENT | 
 MACRO_CONFIG_INT(TcShowhudDummyPosition, tc_showhud_dummy_position, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show ingame HUD (Dummy Position)")
 MACRO_CONFIG_INT(TcShowhudDummySpeed, tc_showhud_dummy_speed, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show ingame HUD (Dummy Speed)")
 MACRO_CONFIG_INT(TcShowhudDummyAngle, tc_showhud_dummy_angle, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show ingame HUD (Dummy Aim Angle)")
+
+// VPN switcher
+MACRO_CONFIG_STR(TcVpnScript, tc_vpn_script, 260, "vpnswitch.bat", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Path to the VPN/IP switch script")
+MACRO_CONFIG_STR(TcVpnServers, tc_vpn_servers, 1024, "wg-NO-FREE-7,wg-NL-FREE-2,wg-MX-FREE-4,wg-JP-FREE-18,wg-CA-FREE-7", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Comma-separated tunnel names for VPN switcher")
+MACRO_CONFIG_INT(TcVpnLast, tc_vpn_last, 0, 0, 63, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Index of last VPN tunnel used")

@@ -1,5 +1,6 @@
 #include <base/log.h>
 #include <base/math.h>
+#include <base/process.h>
 #include <base/system.h>
 #include <base/types.h>
 
@@ -2947,4 +2948,147 @@ void CMenus::RenderSettingsTClientConfigs(CUIRect MainView)
 	CUIRect EndPad{Content.x, Content.y, Content.w, 5.0f};
 	s_ScrollRegion.AddRect(EndPad);
 	s_ScrollRegion.End();
+}
+
+void CMenus::RenderSettingsVpn(CUIRect MainView)
+{
+	// ---- layout constants (match the rest of this file) ----
+	const float Margin = 10.0f;
+	const float BtnH = LineSize;
+	const float LabelW = 90.0f;
+
+	MainView.VSplitLeft(Margin, nullptr, &MainView);
+	MainView.VSplitRight(Margin, &MainView, nullptr);
+
+	// ---- Script path ----
+	{
+		CUIRect Row, LabelRect, EditRect;
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+
+		Row.VSplitLeft(LabelW, &LabelRect, &EditRect);
+		Ui()->DoLabel(&LabelRect, TCLocalize("Script:"), FontSize, TEXTALIGN_ML);
+
+		static CLineInputBuffered<260> s_ScriptInput;
+		static bool s_Inited = false;
+		if(!s_Inited)
+		{
+			s_ScriptInput.Set(g_Config.m_TcVpnScript);
+			s_Inited = true;
+		}
+		if(s_ScriptInput.GetString() != g_Config.m_TcVpnScript)
+			s_ScriptInput.Set(g_Config.m_TcVpnScript);
+
+		if(Ui()->DoEditBox(&s_ScriptInput, &EditRect, EditBoxFontSize))
+			str_copy(g_Config.m_TcVpnScript, s_ScriptInput.GetString(), sizeof(g_Config.m_TcVpnScript));
+	}
+
+	// ---- Tunnel buttons, one per comma-separated server name ----
+	{
+		// Parse server list
+		char aBuf[1024];
+		str_copy(aBuf, g_Config.m_TcVpnServers, sizeof(aBuf));
+
+		// Count entries
+		int Count = 0;
+		{
+			char aTmp[1024];
+			str_copy(aTmp, aBuf, sizeof(aTmp));
+			char *pTok = strtok(aTmp, ",");
+			while(pTok && Count < 64)
+			{
+				Count++;
+				pTok = strtok(nullptr, ",");
+			}
+		}
+
+		// Render a button per tunnel
+		static CButtonContainer s_aTunnelBtns[64];
+		int Idx = 0;
+		char *pTok = strtok(aBuf, ",");
+		while(pTok && Idx < 64)
+		{
+			// strip whitespace
+			while(*pTok == ' ')
+				pTok++;
+
+			const bool Active = (Idx == g_Config.m_TcVpnLast);
+
+			CUIRect Row;
+			MainView.HSplitTop(BtnH, &Row, &MainView);
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+
+			if(DoButton_Menu(&s_aTunnelBtns[Idx], pTok, Active ? 1 : 0, &Row))
+			{
+				// Switch to this tunnel
+				const char *pName = pTok;
+				g_Config.m_TcVpnLast = Idx;
+				Config()->Save();
+
+				// Suppress instant reconnect to old server
+				g_Config.m_ClReconnectTimeout = 0;
+				g_Config.m_ClReconnectFull = 0;
+
+				// Save current server address for reconnect after switch
+				char aServer[256];
+				str_copy(aServer, Client()->ConnectAddressString(), sizeof(aServer));
+
+				log_info("vpn", "switching to tunnel '%s' (index %d), server '%s'", pName, Idx, aServer);
+
+				// Launch the script asynchronously: script <tunnel-name>
+				const char *apArgs[] = {pName};
+				process_execute(g_Config.m_TcVpnScript, EShellExecuteWindowState::BACKGROUND, apArgs, 1);
+			}
+
+			Idx++;
+			pTok = strtok(nullptr, ",");
+		}
+	}
+
+	// ---- Random button ----
+	{
+		CUIRect Row;
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+
+		static CButtonContainer s_RandomBtn;
+		if(DoButton_Menu(&s_RandomBtn, TCLocalize("Random"), 0, &Row))
+		{
+			// Count entries to pick one
+			char aBuf[1024];
+			str_copy(aBuf, g_Config.m_TcVpnServers, sizeof(aBuf));
+			int Count = 0;
+			char *pTok = strtok(aBuf, ",");
+			while(pTok && Count < 64)
+			{
+				Count++;
+				pTok = strtok(nullptr, ",");
+			}
+			if(Count > 0)
+			{
+				// Pick random index
+				int Pick = rand() % Count;
+				g_Config.m_TcVpnLast = Pick;
+				Config()->Save();
+
+				g_Config.m_ClReconnectTimeout = 0;
+				g_Config.m_ClReconnectFull = 0;
+
+				log_info("vpn", "random switch requested, passing 'random' to script");
+
+				const char *apArgs[] = {"random"};
+				process_execute(g_Config.m_TcVpnScript, EShellExecuteWindowState::BACKGROUND, apArgs, 1);
+			}
+		}
+	}
+
+	// ---- Status note ----
+	{
+		CUIRect Row;
+		MainView.HSplitTop(MarginSmall * 2.0f, nullptr, &MainView);
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+		TextRender()->TextColor(0.7f, 0.7f, 0.7f, 1.0f);
+		Ui()->DoLabel(&Row, TCLocalize("Switch takes ~15s. Auto-reconnect is off."), FontSize, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 }
