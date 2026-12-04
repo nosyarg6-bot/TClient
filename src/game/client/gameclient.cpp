@@ -2673,18 +2673,31 @@ void CGameClient::OnPredict()
 		pDummyChar = m_PredictedWorld.GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
 
 	// tc_bypass_freeze: after CopyWorld overwrites predicted state with snap,
-	// restore the last predicted pos/vel so the player appears to move freely.
-	// Also force super so freeze tiles never re-apply during prediction ticks.
+	// only restore predicted pos/vel when the server snap says we are actually
+	// frozen — otherwise use the snap position as-is so normal movement,
+	// hooking, and teleports stay in sync with the server.
 	if(g_Config.m_TcBypassFreeze)
 	{
+		const int LocalId = m_Snap.m_LocalClientId;
+		const bool SnapFrozen = LocalId >= 0 &&
+			(m_aClients[LocalId].m_FreezeEnd > 0 || m_aClients[LocalId].m_DeepFrozen ||
+				(m_Snap.m_aCharacters[LocalId].m_HasExtendedData &&
+					(m_Snap.m_aCharacters[LocalId].m_ExtendedData.m_Flags & (CHARACTERFLAG_SUPER)) == 0 &&
+					m_Snap.m_aCharacters[LocalId].m_ExtendedData.m_FreezeEnd != 0));
+
 		CCharacterCore FreezeBypassCore = pLocalChar->GetCore();
-		FreezeBypassCore.m_Pos = m_PredictedChar.m_Pos;
-		FreezeBypassCore.m_Vel = m_PredictedChar.m_Vel;
+		if(SnapFrozen)
+		{
+			// Server has us frozen — restore our last predicted pos so we keep moving locally
+			FreezeBypassCore.m_Pos = m_PredictedChar.m_Pos;
+			FreezeBypassCore.m_Vel = m_PredictedChar.m_Vel;
+			pLocalChar->m_Pos = m_PredictedChar.m_Pos;
+		}
+		// Always clear freeze flags so freeze tiles/deepfreeze can't re-apply this tick
 		FreezeBypassCore.m_Super = true;
 		FreezeBypassCore.m_DeepFrozen = false;
 		FreezeBypassCore.m_LiveFrozen = false;
 		pLocalChar->SetCore(FreezeBypassCore);
-		pLocalChar->m_Pos = m_PredictedChar.m_Pos;
 		pLocalChar->m_FreezeTime = 0;
 	}
 
