@@ -394,12 +394,35 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			continue;
 		if(GameClient()->m_aClients[ClientId].m_Paused || GameClient()->m_aClients[ClientId].m_Spec)
 			continue;
-		const vec2 TargetPos = GameClient()->m_aClients[ClientId].m_RenderPos;
+		// Use antiping-predicted position when available — it already accounts for ping lag.
+		// Fall back to render pos (interpolated snap) otherwise.
+		const bool UseAntiPing = GameClient()->AntiPingPlayers();
+		vec2 TargetPos;
+		vec2 TargetVel;
+		if(UseAntiPing)
+		{
+			TargetPos = GameClient()->m_aClients[ClientId].m_ImprovedPredPos;
+			// Predicted core velocity is in units/tick (fixed-point physics)
+			TargetVel = GameClient()->m_aClients[ClientId].m_Predicted.m_Vel;
+		}
+		else
+		{
+			TargetPos = GameClient()->m_aClients[ClientId].m_RenderPos;
+			// Snap velocity: VelX/VelY stored as 1/256 units per tick
+			const CNetObj_Character &CurSnap = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur;
+			TargetVel = vec2(CurSnap.m_VelX, CurSnap.m_VelY) / 256.0f;
 
-		// target velocity from snap (units/tick, same as fixed-point physics)
-		const CNetObj_Character &CurSnap = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur;
-		// VelX/VelY are stored as 1/256 units per tick in the snap
-		const vec2 SnapVel = vec2(CurSnap.m_VelX, CurSnap.m_VelY) / 256.0f;
+			// Without antiping, the snap position is delayed by ~ping/2 ticks.
+			// Fast-forward the target from snap time to "now" so we're aiming at
+			// where they actually are, not where they were when the server sent the snap.
+			const CNetObj_PlayerInfo *pLocalInfo = GameClient()->m_Snap.m_apPlayerInfos[GameClient()->m_Snap.m_LocalClientId];
+			if(pLocalInfo && pLocalInfo->m_Latency > 0)
+			{
+				// Latency is round-trip in ms; snap age is half that (one-way)
+				const float SnapAgeTicks = (pLocalInfo->m_Latency * 0.5f / 1000.0f) * SERVER_TICK_SPEED;
+				TargetPos += TargetVel * SnapAgeTicks;
+			}
+		}
 
 		// iterative leading: estimate flight time, offset target, repeat to converge
 		vec2 LeadPos = TargetPos;
@@ -434,7 +457,7 @@ bool CControls::GetDummyAimOffset(vec2 &Out)
 			// hammer: instant
 			if(FlightTime < 0.001f)
 				break;
-			LeadPos = TargetPos + SnapVel * (FlightTime * SERVER_TICK_SPEED);
+			LeadPos = TargetPos + TargetVel * (FlightTime * SERVER_TICK_SPEED);
 		}
 
 		const vec2 Offset = LeadPos - LocalPos;
