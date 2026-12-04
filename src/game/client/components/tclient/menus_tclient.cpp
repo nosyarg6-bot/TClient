@@ -3211,7 +3211,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 		static CButtonContainer s_MinusBtn;
 		if(DoButton_Menu(&s_MinusBtn, "-", 0, &MinusBtn))
-			g_Config.m_TcPingOffset = clamp(g_Config.m_TcPingOffset - 10, -999, 999);
+			g_Config.m_TcPingOffset = std::clamp(g_Config.m_TcPingOffset - 10, -999, 999);
 
 		char aPingOffsetBuf[16];
 		str_format(aPingOffsetBuf, sizeof(aPingOffsetBuf), "%+d", g_Config.m_TcPingOffset);
@@ -3219,7 +3219,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 		static CButtonContainer s_PlusBtn;
 		if(DoButton_Menu(&s_PlusBtn, "+", 0, &PlusBtn))
-			g_Config.m_TcPingOffset = clamp(g_Config.m_TcPingOffset + 10, -999, 999);
+			g_Config.m_TcPingOffset = std::clamp(g_Config.m_TcPingOffset + 10, -999, 999);
 	}
 
 	// ---- Current IP row ----
