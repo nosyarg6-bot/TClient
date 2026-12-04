@@ -6,7 +6,9 @@
 
 #include <engine/font_icons.h>
 #include <engine/graphics.h>
+#include <engine/http.h>
 #include <engine/shared/config.h>
+#include <engine/shared/http.h>
 #include <engine/shared/linereader.h>
 #include <engine/shared/localization.h>
 #include <engine/shared/protocol7.h>
@@ -2957,6 +2959,42 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 	const float BtnH = LineSize;
 	const float LabelW = 90.0f;
 
+	// ---- IP fetch state ----
+	static std::shared_ptr<CHttpRequest> s_pIpTask = nullptr;
+	static char s_aCurrentIp[64] = "...";
+	static bool s_IpFetchQueued = false;
+
+	// Kick off initial fetch on first render
+	if(!s_IpFetchQueued)
+	{
+		s_IpFetchQueued = true;
+		s_pIpTask = HttpGet("https://api.ipify.org");
+		s_pIpTask->Timeout(CTimeout{8000, 0, 500, 5});
+		Http()->Run(s_pIpTask);
+	}
+
+	// Collect completed fetch
+	if(s_pIpTask && s_pIpTask->Done())
+	{
+		if(s_pIpTask->State() == EHttpState::DONE)
+		{
+			unsigned char *pResult;
+			size_t ResultLength;
+			s_pIpTask->Result(&pResult, &ResultLength);
+			size_t Len = minimum(ResultLength, sizeof(s_aCurrentIp) - 1);
+			mem_copy(s_aCurrentIp, pResult, Len);
+			s_aCurrentIp[Len] = '\0';
+			// strip any trailing whitespace/newline
+			for(int i = (int)Len - 1; i >= 0 && (s_aCurrentIp[i] == '\n' || s_aCurrentIp[i] == '\r' || s_aCurrentIp[i] == ' '); i--)
+				s_aCurrentIp[i] = '\0';
+		}
+		else
+		{
+			str_copy(s_aCurrentIp, "fetch failed", sizeof(s_aCurrentIp));
+		}
+		s_pIpTask = nullptr;
+	}
+
 	// ---- Reconnect state: set on switch, cleared after connect ----
 	// s_ReconnectAt == 0 means no pending reconnect.
 	static int64_t s_ReconnectAt = 0;
@@ -3003,11 +3041,17 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 	// ---- Helper: launch script via cmd.exe /c so .bat files work on Windows ----
 	// process_execute(file, window_state, arguments, num_arguments)
 	// We always pass: cmd.exe  /c  <script>  <tunnel>
-	auto LaunchScript = [this](const char *pTunnelName) {
+	auto LaunchScript = [this, &s_pIpTask, &s_aCurrentIp](const char *pTunnelName) {
 		char aTunnelName[128];
 		str_copy(aTunnelName, pTunnelName, sizeof(aTunnelName));
 		const char *apArgs[] = {"/c", g_Config.m_TcVpnScript, aTunnelName};
 		process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apArgs, 3);
+		// Re-fetch IP after switch (~15s delay baked into the tunnel switch itself,
+		// but queue a fresh request so the user can see the new IP after reconnect)
+		str_copy(s_aCurrentIp, "switching...", sizeof(s_aCurrentIp));
+		s_pIpTask = HttpGet("https://api.ipify.org");
+		s_pIpTask->Timeout(CTimeout{20000, 0, 500, 5});
+		Http()->Run(s_pIpTask);
 	};
 
 	// ---- Tunnel buttons, one per comma-separated server name ----
@@ -3083,13 +3127,43 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		}
 	}
 
+	// ---- Current IP row ----
+	{
+		CUIRect Row, IpLabel, RefreshBtn;
+		MainView.HSplitTop(MarginSmall * 2.0f, nullptr, &MainView);
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+
+		const float RefreshW = 70.0f;
+		Row.VSplitRight(RefreshW, &IpLabel, &RefreshBtn);
+		RefreshBtn.VSplitLeft(MarginSmall, nullptr, &RefreshBtn);
+
+		// Label: "IP: x.x.x.x" or "IP: switching..." etc.
+		char aIpBuf[80];
+		str_format(aIpBuf, sizeof(aIpBuf), "IP: %s", s_aCurrentIp);
+		// grey while fetching, white when done
+		const bool Fetching = (s_pIpTask != nullptr);
+		TextRender()->TextColor(Fetching ? ColorRGBA(0.7f, 0.7f, 0.7f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+		Ui()->DoLabel(&IpLabel, aIpBuf, FontSize, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+		// Refresh button — disabled while a fetch is in flight
+		static CButtonContainer s_RefreshBtn;
+		if(!Fetching && DoButton_Menu(&s_RefreshBtn, TCLocalize("Refresh"), 0, &RefreshBtn))
+		{
+			str_copy(s_aCurrentIp, "...", sizeof(s_aCurrentIp));
+			s_pIpTask = HttpGet("https://api.ipify.org");
+			s_pIpTask->Timeout(CTimeout{8000, 0, 500, 5});
+			Http()->Run(s_pIpTask);
+		}
+	}
+
 	// ---- Status note ----
 	{
 		CUIRect Row;
-		MainView.HSplitTop(MarginSmall * 2.0f, nullptr, &MainView);
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
 		MainView.HSplitTop(BtnH, &Row, &MainView);
 		TextRender()->TextColor(0.7f, 0.7f, 0.7f, 1.0f);
-		Ui()->DoLabel(&Row, TCLocalize("Switch takes ~15s. Auto-reconnect is off."), FontSize, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, TCLocalize("Switch takes ~15s. Reconnects to last server automatically."), FontSize, TEXTALIGN_ML);
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 }
