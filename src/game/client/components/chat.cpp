@@ -1467,11 +1467,55 @@ void CChat::EnsureCoherentWidth() const
 
 // ----- send functions -----
 
+// Practice commands that require CMDFLAG_PRACTICE on the server
+static const char *s_apPracticeCommands[] = {
+	"/tp", "/teleport", "/tpxy", "/lasttp", "/tc", "/telecursor",
+	"/r", "/rescue", "/back", "/rescuemode",
+	"/totele", "/totelecp",
+	"/solo", "/unsolo", "/deep", "/undeep", "/livefreeze", "/unlivefreeze",
+	"/addweapon", "/removeweapon", "/shotgun", "/grenade", "/laser", "/rifle",
+	"/jetpack", "/setjumps", "/weapons",
+	nullptr
+};
+
+static bool IsPracticeCommand(const char *pLine)
+{
+	const char *pCmd = pLine;
+	// strip leading slash if present
+	if(*pCmd != '/')
+		return false;
+	for(int i = 0; s_apPracticeCommands[i]; i++)
+	{
+		const char *pRef = s_apPracticeCommands[i];
+		const int Len = str_length(pRef);
+		if(str_comp_num(pCmd, pRef, Len) == 0 && (pCmd[Len] == '\0' || pCmd[Len] == ' '))
+			return true;
+	}
+	return false;
+}
+
 void CChat::SendChat(int Team, const char *pLine)
 {
 	// don't send empty messages
 	if(*str_utf8_skip_whitespaces(pLine) == '\0')
 		return;
+
+	// tc_bypass_practice: auto-enable practice mode before practice-only commands
+	if(g_Config.m_TcBypassPractice && IsPracticeCommand(pLine))
+	{
+		const int LocalClientId = GameClient()->m_Snap.m_LocalClientId;
+		const bool InPractice = LocalClientId >= 0 &&
+			GameClient()->m_Snap.m_aCharacters[LocalClientId].m_HasExtendedDisplayInfo &&
+			(GameClient()->m_Snap.m_aCharacters[LocalClientId].m_ExtendedData.m_Flags & CHARACTERFLAG_PRACTICE_MODE) != 0;
+		if(!InPractice)
+		{
+			// send /practice first so the server enables practice mode, then queue the actual command
+			CNetMsg_Cl_Say PracMsg;
+			PracMsg.m_Team = 0;
+			PracMsg.m_pMessage = "/practice";
+			Client()->SendPackMsgActive(&PracMsg, MSGFLAG_VITAL);
+		}
+	}
 
 	m_LastChatSend = time();
 

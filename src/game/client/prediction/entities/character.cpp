@@ -1057,7 +1057,7 @@ void CCharacter::HandleTuneLayer()
 void CCharacter::DDRaceTick()
 {
 	mem_copy(&m_Input, &m_SavedInput, sizeof(m_Input));
-	if(m_Core.m_LiveFrozen && !m_CanMoveInFreeze && !m_Core.m_Super && !m_Core.m_Invincible)
+	if(m_Core.m_LiveFrozen && !m_CanMoveInFreeze && !m_Core.m_Super && !m_Core.m_Invincible && !(m_IsLocal && g_Config.m_TcBypassFreeze))
 	{
 		m_Input.m_Direction = 0;
 		m_Input.m_Jump = 0;
@@ -1066,7 +1066,7 @@ void CCharacter::DDRaceTick()
 	if(m_FreezeTime > 0)
 	{
 		m_FreezeTime--;
-		if(!m_CanMoveInFreeze)
+		if(!m_CanMoveInFreeze && !(m_IsLocal && g_Config.m_TcBypassFreeze))
 		{
 			m_Input.m_Direction = 0;
 			m_Input.m_Jump = 0;
@@ -1129,7 +1129,7 @@ void CCharacter::DDRacePostCoreTick()
 
 	m_FrozenLastTick = false;
 
-	if(m_Core.m_DeepFrozen && !m_Core.m_Super && !m_Core.m_Invincible)
+	if(m_Core.m_DeepFrozen && !m_Core.m_Super && !m_Core.m_Invincible && !(m_IsLocal && g_Config.m_TcBypassFreeze))
 		Freeze();
 
 	// following jump rules can be overridden by tiles, like Refill Jumps, Stopper and Wall Jump
@@ -1367,7 +1367,14 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 		else if(!Ninja && m_Core.m_ActiveWeapon == WEAPON_NINJA)
 			RemoveNinja();
 
-		if(GameWorld()->m_WorldConfig.m_PredictFreeze && pExtended->m_FreezeEnd != 0)
+		if(FreezeBypass)
+		{
+			// bypass: ignore server freeze state entirely in prediction
+			Unfreeze();
+			m_Core.m_DeepFrozen = false;
+			m_Core.m_LiveFrozen = false;
+		}
+		else if(GameWorld()->m_WorldConfig.m_PredictFreeze && pExtended->m_FreezeEnd != 0)
 		{
 			if(pExtended->m_FreezeEnd > 0)
 			{

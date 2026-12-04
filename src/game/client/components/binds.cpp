@@ -304,6 +304,7 @@ void CBinds::SetDefaults()
 	Bind(KEY_F5, "toggle tc_aim_dummy 0 1");
 	Bind(KEY_F6, "toggle tc_minimap 0 1");
 	Bind(KEY_F7, "toggle tc_bypass_freeze 0 1");
+	Bind(KEY_F8, "toggle tc_bypass_practice 0 1");
 
 	Bind(KEY_K, "kill");
 	Bind(KEY_Q, "say /spec");
