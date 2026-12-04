@@ -150,9 +150,6 @@ class CChat : public CComponent
 	int m_PendingChatCounter;
 	int64_t m_LastChatSend;
 	int64_t m_aLastSoundPlayed[CHAT_NUM];
-	// tc_bypass_practice: deferred command to send after /practice is processed
-	char m_aPracticeBypassCmd[512];
-	int m_PracticeBypassTick; // send when GameTick() >= this
 	bool m_IsInputCensored;
 	char m_aCurrentInputText[MAX_LINE_LENGTH];
 	bool m_EditingNewLine;

@@ -1057,7 +1057,7 @@ void CCharacter::HandleTuneLayer()
 void CCharacter::DDRaceTick()
 {
 	mem_copy(&m_Input, &m_SavedInput, sizeof(m_Input));
-	if(m_Core.m_LiveFrozen && !m_CanMoveInFreeze && !m_Core.m_Super && !m_Core.m_Invincible && !(m_IsLocal && g_Config.m_TcBypassFreeze))
+	if(m_Core.m_LiveFrozen && !m_CanMoveInFreeze && !m_Core.m_Super && !m_Core.m_Invincible)
 	{
 		m_Input.m_Direction = 0;
 		m_Input.m_Jump = 0;
@@ -1066,7 +1066,7 @@ void CCharacter::DDRaceTick()
 	if(m_FreezeTime > 0)
 	{
 		m_FreezeTime--;
-		if(!m_CanMoveInFreeze && !(m_IsLocal && g_Config.m_TcBypassFreeze))
+		if(!m_CanMoveInFreeze)
 		{
 			m_Input.m_Direction = 0;
 			m_Input.m_Jump = 0;
@@ -1129,7 +1129,7 @@ void CCharacter::DDRacePostCoreTick()
 
 	m_FrozenLastTick = false;
 
-	if(m_Core.m_DeepFrozen && !m_Core.m_Super && !m_Core.m_Invincible && !(m_IsLocal && g_Config.m_TcBypassFreeze))
+	if(m_Core.m_DeepFrozen && !m_Core.m_Super && !m_Core.m_Invincible)
 		Freeze();
 
 	// following jump rules can be overridden by tiles, like Refill Jumps, Stopper and Wall Jump
@@ -1346,27 +1346,13 @@ void CCharacter::ResetPrediction()
 
 void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, bool IsLocal)
 {
-	const bool FreezeBypass = IsLocal && g_Config.m_TcBypassFreeze;
-
-	if(FreezeBypass)
-	{
-		// preserve predicted pos/vel — don't let snap reset them
-		const vec2 SavedPos = m_Core.m_Pos;
-		const vec2 SavedVel = m_Core.m_Vel;
-		m_Core.Read((const CNetObj_CharacterCore *)pChar);
-		m_Core.m_Pos = SavedPos;
-		m_Core.m_Vel = SavedVel;
-	}
-	else
-	{
-		m_Core.Read((const CNetObj_CharacterCore *)pChar);
-	}
+	m_Core.Read((const CNetObj_CharacterCore *)pChar);
 	m_IsLocal = IsLocal;
 
 	if(pExtended)
 	{
 		SetSolo(pExtended->m_Flags & CHARACTERFLAG_SOLO);
-		SetSuper((pExtended->m_Flags & CHARACTERFLAG_SUPER) || FreezeBypass);
+		SetSuper(pExtended->m_Flags & CHARACTERFLAG_SUPER);
 
 		m_TeleCheckpoint = pExtended->m_TeleCheckpoint;
 		m_StrongWeakId = pExtended->m_StrongWeakId;
@@ -1378,14 +1364,7 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 		else if(!Ninja && m_Core.m_ActiveWeapon == WEAPON_NINJA)
 			RemoveNinja();
 
-		if(FreezeBypass)
-		{
-			// bypass: ignore server freeze state entirely in prediction
-			Unfreeze();
-			m_Core.m_DeepFrozen = false;
-			m_Core.m_LiveFrozen = false;
-		}
-		else if(GameWorld()->m_WorldConfig.m_PredictFreeze && pExtended->m_FreezeEnd != 0)
+		if(GameWorld()->m_WorldConfig.m_PredictFreeze && pExtended->m_FreezeEnd != 0)
 		{
 			if(pExtended->m_FreezeEnd > 0)
 			{
@@ -1401,15 +1380,7 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 
 		m_Core.ReadDDNet(pExtended);
 
-		if(FreezeBypass)
-		{
-			// ReadDDNet overwrites super/freeze from snap — re-apply bypass
-			m_Core.m_Super = true;
-			m_FreezeTime = 0;
-			m_Core.m_DeepFrozen = false;
-			m_Core.m_LiveFrozen = false;
-		}
-		else if(!GameWorld()->m_WorldConfig.m_PredictFreeze)
+		if(!GameWorld()->m_WorldConfig.m_PredictFreeze)
 		{
 			Unfreeze();
 		}

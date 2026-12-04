@@ -142,8 +142,6 @@ void CChat::Reset()
 	m_PendingChatCounter = 0;
 	m_LastChatSend = 0;
 	m_CurrentLine = 0;
-	m_aPracticeBypassCmd[0] = '\0';
-	m_PracticeBypassTick = -1;
 	m_IsInputCensored = false;
 	m_EditingNewLine = true;
 	m_ServerSupportsCommandInfo = false;
@@ -1274,16 +1272,6 @@ void CChat::OnRender()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// tc_bypass_practice: send deferred practice command after /practice is processed
-	if(m_PracticeBypassTick >= 0 && Client()->GameTick(g_Config.m_ClDummy) >= m_PracticeBypassTick && m_aPracticeBypassCmd[0] != '\0')
-	{
-		char aCmd[512];
-		str_copy(aCmd, m_aPracticeBypassCmd, sizeof(aCmd));
-		m_aPracticeBypassCmd[0] = '\0';
-		m_PracticeBypassTick = -1;
-		SendChat(0, aCmd);
-	}
-
 	// send pending chat messages
 	if(m_PendingChatCounter > 0 && m_LastChatSend + time_freq() < time())
 	{
@@ -1479,63 +1467,11 @@ void CChat::EnsureCoherentWidth() const
 
 // ----- send functions -----
 
-// Practice commands that require CMDFLAG_PRACTICE on the server
-static const char *s_apPracticeCommands[] = {
-	"/tp", "/teleport", "/tpxy", "/lasttp", "/tc", "/telecursor",
-	"/r", "/rescue", "/back", "/rescuemode",
-	"/totele", "/totelecp",
-	"/solo", "/unsolo", "/deep", "/undeep", "/livefreeze", "/unlivefreeze",
-	"/addweapon", "/removeweapon", "/shotgun", "/grenade", "/laser", "/rifle",
-	"/jetpack", "/setjumps", "/weapons",
-	nullptr
-};
-
-static bool IsPracticeCommand(const char *pLine)
-{
-	const char *pCmd = pLine;
-	// strip leading slash if present
-	if(*pCmd != '/')
-		return false;
-	for(int i = 0; s_apPracticeCommands[i]; i++)
-	{
-		const char *pRef = s_apPracticeCommands[i];
-		const int Len = str_length(pRef);
-		if(str_comp_num(pCmd, pRef, Len) == 0 && (pCmd[Len] == '\0' || pCmd[Len] == ' '))
-			return true;
-	}
-	return false;
-}
-
 void CChat::SendChat(int Team, const char *pLine)
 {
 	// don't send empty messages
 	if(*str_utf8_skip_whitespaces(pLine) == '\0')
 		return;
-
-	// tc_bypass_practice: auto-enable practice mode before practice-only commands.
-	// Only works in a numbered DDRace team (team > 0); team 0 can't use /practice
-	// on public servers regardless, so we let those through unchanged.
-	if(g_Config.m_TcBypassPractice && IsPracticeCommand(pLine))
-	{
-		const int LocalClientId = GameClient()->m_Snap.m_LocalClientId;
-		const int DDTeam = LocalClientId >= 0 ? GameClient()->m_Teams.Team(LocalClientId) : TEAM_FLOCK;
-		const bool InPractice = LocalClientId >= 0 &&
-			GameClient()->m_Snap.m_aCharacters[LocalClientId].m_HasExtendedDisplayInfo &&
-			(GameClient()->m_Snap.m_aCharacters[LocalClientId].m_ExtendedData.m_Flags & CHARACTERFLAG_PRACTICE_MODE) != 0;
-		if(!InPractice && DDTeam != TEAM_FLOCK)
-		{
-			// In a numbered team and not in practice — send /practice first,
-			// then defer the actual command 5 ticks so the server processes it
-			CNetMsg_Cl_Say PracMsg;
-			PracMsg.m_Team = 0;
-			PracMsg.m_pMessage = "/practice";
-			Client()->SendPackMsgActive(&PracMsg, MSGFLAG_VITAL);
-			str_copy(m_aPracticeBypassCmd, pLine, sizeof(m_aPracticeBypassCmd));
-			m_PracticeBypassTick = Client()->GameTick(g_Config.m_ClDummy) + 5;
-			return; // deferred send in OnRender handles it
-		}
-		// team 0 or already in practice: fall through and send command directly
-	}
 
 	m_LastChatSend = time();
 
