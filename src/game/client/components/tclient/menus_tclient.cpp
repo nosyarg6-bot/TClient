@@ -3041,17 +3041,20 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 	// ---- Helper: launch script via cmd.exe /c so .bat files work on Windows ----
 	// process_execute(file, window_state, arguments, num_arguments)
 	// We always pass: cmd.exe  /c  <script>  <tunnel>
-	auto LaunchScript = [this, &s_pIpTask, &s_aCurrentIp](const char *pTunnelName) {
+	// Wraps process_execute and queues an IP re-fetch.
+	// pIpTask / pCurrentIp are pointers to the statics above — MSVC forbids
+	// capturing static locals in lambdas, so we pass them explicitly.
+	auto LaunchScript = [this](const char *pTunnelName,
+		std::shared_ptr<CHttpRequest> *pIpTask,
+		char *pCurrentIp, size_t IpBufSize) {
 		char aTunnelName[128];
 		str_copy(aTunnelName, pTunnelName, sizeof(aTunnelName));
 		const char *apArgs[] = {"/c", g_Config.m_TcVpnScript, aTunnelName};
 		process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apArgs, 3);
-		// Re-fetch IP after switch (~15s delay baked into the tunnel switch itself,
-		// but queue a fresh request so the user can see the new IP after reconnect)
-		str_copy(s_aCurrentIp, "switching...", sizeof(s_aCurrentIp));
-		s_pIpTask = HttpGet("https://api.ipify.org");
-		s_pIpTask->Timeout(CTimeout{20000, 0, 500, 5});
-		Http()->Run(s_pIpTask);
+		str_copy(pCurrentIp, "switching...", IpBufSize);
+		*pIpTask = HttpGet("https://api.ipify.org");
+		(*pIpTask)->Timeout(CTimeout{20000, 0, 500, 5});
+		Http()->Run(*pIpTask);
 	};
 
 	// ---- Tunnel buttons, one per comma-separated server name ----
@@ -3089,7 +3092,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 				log_info("vpn", "switching to tunnel '%s' (index %d), will reconnect to '%s' in 20s", pTok, Idx, s_aReconnectServer);
 
-				LaunchScript(pTok);
+				LaunchScript(pTok, &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp));
 
 				// Schedule reconnect 20s from now
 				if(s_aReconnectServer[0] != '\0')
@@ -3120,7 +3123,7 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 
 			log_info("vpn", "random tunnel switch, will reconnect to '%s' in 20s", s_aReconnectServer);
 
-			LaunchScript("random");
+			LaunchScript("random", &s_pIpTask, s_aCurrentIp, sizeof(s_aCurrentIp));
 
 			if(s_aReconnectServer[0] != '\0')
 				s_ReconnectAt = time_get() + time_freq() * 20;
