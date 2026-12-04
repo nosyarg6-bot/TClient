@@ -3195,6 +3195,33 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		}
 	}
 
+	// ---- Ping offset row ----
+	{
+		CUIRect Row, LabelRect, MinusBtn, EditRect, PlusBtn;
+		MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+		MainView.HSplitTop(BtnH, &Row, &MainView);
+
+		const float BtnW = 24.0f;
+		Row.VSplitLeft(LabelW, &LabelRect, &Row);
+		Row.VSplitLeft(BtnW, &MinusBtn, &Row);
+		Row.VSplitLeft(BtnW * 3.0f, &EditRect, &Row);
+		Row.VSplitLeft(BtnW, &PlusBtn, &Row);
+
+		Ui()->DoLabel(&LabelRect, TCLocalize("Ping offset:"), FontSize, TEXTALIGN_ML);
+
+		static CButtonContainer s_MinusBtn;
+		if(DoButton_Menu(&s_MinusBtn, "-", 0, &MinusBtn))
+			g_Config.m_TcPingOffset = clamp(g_Config.m_TcPingOffset - 10, -999, 999);
+
+		char aPingOffsetBuf[16];
+		str_format(aPingOffsetBuf, sizeof(aPingOffsetBuf), "%+d", g_Config.m_TcPingOffset);
+		Ui()->DoLabel(&EditRect, aPingOffsetBuf, FontSize, TEXTALIGN_MC);
+
+		static CButtonContainer s_PlusBtn;
+		if(DoButton_Menu(&s_PlusBtn, "+", 0, &PlusBtn))
+			g_Config.m_TcPingOffset = clamp(g_Config.m_TcPingOffset + 10, -999, 999);
+	}
+
 	// ---- Current IP row ----
 	{
 		CUIRect Row, IpLabel, RefreshBtn;

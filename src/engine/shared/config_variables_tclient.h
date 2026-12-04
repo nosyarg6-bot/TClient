@@ -290,5 +290,8 @@ MACRO_CONFIG_INT(TcShowhudDummyAngle, tc_showhud_dummy_angle, 0, 0, 1, CFGFLAG_C
 
 // VPN switcher
 MACRO_CONFIG_STR(TcVpnScript, tc_vpn_script, 260, "vpnswitch.bat", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Path to the VPN/IP switch script")
-MACRO_CONFIG_STR(TcVpnServers, tc_vpn_servers, 1024, "wg-NO-FREE-7,wg-NL-FREE-2,wg-MX-FREE-4,wg-JP-FREE-18,wg-CA-FREE-7", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Comma-separated tunnel names for VPN switcher")
+MACRO_CONFIG_STR(TcVpnServers, tc_vpn_servers, 1024, "canada_6b13384d73f3f,wg-CA-FREE-7,wg-JP-FREE-18,wg-MX-FREE-4,wg-NL-FREE-2,wg-NO-FREE-7,wg-US-FREE-1,wg-US-FREE-143", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Comma-separated tunnel names for VPN switcher")
 MACRO_CONFIG_INT(TcVpnLast, tc_vpn_last, 0, 0, 63, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Index of last VPN tunnel used")
+
+// Ping display offset (cosmetic only — positive = inflate, negative = deflate)
+MACRO_CONFIG_INT(TcPingOffset, tc_ping_offset, 0, -999, 999, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Offset added to displayed ping (cosmetic only)")
