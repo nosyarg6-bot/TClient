@@ -2672,6 +2672,22 @@ void CGameClient::OnPredict()
 	if(PredictDummy())
 		pDummyChar = m_PredictedWorld.GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
 
+	// tc_bypass_freeze: after CopyWorld overwrites predicted state with snap,
+	// restore the last predicted pos/vel so the player appears to move freely.
+	// Also force super so freeze tiles never re-apply during prediction ticks.
+	if(g_Config.m_TcBypassFreeze)
+	{
+		CCharacterCore FreezeBypassCore = pLocalChar->GetCore();
+		FreezeBypassCore.m_Pos = m_PredictedChar.m_Pos;
+		FreezeBypassCore.m_Vel = m_PredictedChar.m_Vel;
+		FreezeBypassCore.m_Super = true;
+		FreezeBypassCore.m_DeepFrozen = false;
+		FreezeBypassCore.m_LiveFrozen = false;
+		pLocalChar->SetCore(FreezeBypassCore);
+		pLocalChar->m_Pos = m_PredictedChar.m_Pos;
+		pLocalChar->m_FreezeTime = 0;
+	}
+
 	bool RealPredTick = false;
 	// predict
 
