@@ -35,6 +35,7 @@ MACRO_CONFIG_INT(TcScaleMouseDistance, tc_scale_mouse_distance, 0, 0, 1, CFGFLAG
 MACRO_CONFIG_INT(TcAimDummy, tc_aim_dummy, 0, 0, 1, CFGFLAG_CLIENT, "Aim snap: on click, snaps aim to the player closest to your cursor direction (wall/bounce aware), then returns (toggle with F5)")
 MACRO_CONFIG_INT(TcMinimap, tc_minimap, 0, 0, 1, CFGFLAG_CLIENT, "Show minimap of all players in corner (toggle with F6)")
 MACRO_CONFIG_INT(TcBypassZoom, tc_bypass_zoom, 0, 0, 1, CFGFLAG_CLIENT, "Allow zoom on servers that restrict it (e.g. FNG)")
+MACRO_CONFIG_INT(TcBypassFreeze, tc_bypass_freeze, 0, 0, 1, CFGFLAG_CLIENT, "Client-side freeze bypass: local prediction ignores freeze so your inputs still move you (toggle with F7). Server still sees you frozen — training use only.")
 
 MACRO_CONFIG_INT(TcHammerRotatesWithCursor, tc_hammer_rotates_with_cursor, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow your hammer to rotate like other weapons")
 

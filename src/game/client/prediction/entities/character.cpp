@@ -1352,7 +1352,10 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 	if(pExtended)
 	{
 		SetSolo(pExtended->m_Flags & CHARACTERFLAG_SOLO);
-		SetSuper(pExtended->m_Flags & CHARACTERFLAG_SUPER);
+		// tc_bypass_freeze: make local prediction treat us as super so freeze
+		// input blocks are skipped. Server still sees us frozen — training only.
+		const bool FreezeBypass = IsLocal && g_Config.m_TcBypassFreeze;
+		SetSuper((pExtended->m_Flags & CHARACTERFLAG_SUPER) || FreezeBypass);
 
 		m_TeleCheckpoint = pExtended->m_TeleCheckpoint;
 		m_StrongWeakId = pExtended->m_StrongWeakId;
