@@ -64,6 +64,8 @@ public:
 	int64_t m_DummyAimLastResultTime = 0;
 	bool m_DummyAimSnapped = false;
 	bool m_ForceSendAfterSnap = false;
+	int m_GlitchTeeLastState = 0;
+	unsigned m_GlitchTeeSeed = 0x9E3779B9u;
 	bool m_DummyAimPending = false;
 	int m_DummyAimAttackTick = 0;
 	int64_t m_DummyAimStartTime = 0;

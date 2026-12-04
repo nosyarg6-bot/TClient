@@ -612,6 +612,34 @@ int CControls::SnapInput(int *pData)
 			}
 		}
 
+		// TClient: glitch tee. Aim angle is the only look-related value the server relays to
+		// every other client each tick, so scrambling it makes your eyes snap around and your
+		// body/feet flip on everyone's screen. Skipped while hook/fire are held or aim snap is
+		// active, so hooks and shots still go where you point.
+		{
+			const int Self = g_Config.m_ClDummy;
+			if(g_Config.m_TcGlitchTee != m_GlitchTeeLastState)
+			{
+				m_GlitchTeeLastState = g_Config.m_TcGlitchTee;
+				GameClient()->m_Chat.SendChat(0, g_Config.m_TcGlitchTee ? "/emote surprise 99999" : "/emote normal");
+			}
+			const bool Busy = (m_aInputData[Self].m_Hook & 1) || (m_aInputData[Self].m_Fire & 1) || m_DummyAimSnapped || m_DummyAimPending;
+			if(g_Config.m_TcGlitchTee && !Busy && GameClient()->m_Snap.m_pLocalCharacter)
+			{
+				// xorshift: cheap, no global RNG state touched
+				m_GlitchTeeSeed ^= m_GlitchTeeSeed << 13;
+				m_GlitchTeeSeed ^= m_GlitchTeeSeed >> 17;
+				m_GlitchTeeSeed ^= m_GlitchTeeSeed << 5;
+				const float Angle = (m_GlitchTeeSeed % 3600) * (2.0f * pi / 3600.0f);
+				const float Len = 200.0f + (float)((m_GlitchTeeSeed >> 12) % 800);
+				m_aInputData[Self].m_TargetX = (int)(std::cos(Angle) * Len);
+				m_aInputData[Self].m_TargetY = (int)(std::sin(Angle) * Len);
+				if(!m_aInputData[Self].m_TargetX && !m_aInputData[Self].m_TargetY)
+					m_aInputData[Self].m_TargetX = 1;
+				Send = true; // every tick, otherwise the jitter only goes out at 25 Hz
+			}
+		}
+
 		// set direction
 		m_aInputData[g_Config.m_ClDummy].m_Direction = 0;
 		if(m_aInputDirectionLeft[g_Config.m_ClDummy] && !m_aInputDirectionRight[g_Config.m_ClDummy])
