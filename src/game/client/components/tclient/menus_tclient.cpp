@@ -1,3 +1,4 @@
+#include <base/fs.h>
 #include <base/log.h>
 #include <base/math.h>
 #include <base/process.h>
@@ -3095,10 +3096,38 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 		*pNextPollAt = time_get() + time_freq() * 5; // give the script 5s head start
 	};
 
-	// ---- Tunnel buttons, one per comma-separated server name ----
+	// ---- Tunnel buttons: one per .conf in <script dir>/conf, falling back to tc_vpn_servers ----
 	{
+		static char s_aScanned[1024] = "";
+		static int64_t s_NextScan = 0;
+		if(time_get() >= s_NextScan)
+		{
+			s_NextScan = time_get() + time_freq() * 2;
+			char aConfDir[300];
+			str_copy(aConfDir, g_Config.m_TcVpnScript, sizeof(aConfDir));
+			int Cut = -1;
+			for(int i = 0; aConfDir[i]; i++)
+				if(aConfDir[i] == '/' || aConfDir[i] == '\\')
+					Cut = i;
+			aConfDir[Cut + 1] = '\0';
+			str_append(aConfDir, "conf", sizeof(aConfDir));
+
+			s_aScanned[0] = '\0';
+			fs_listdir(aConfDir, [](const char *pName, int IsDir, int, void *pUser) -> int {
+				char *pOut = (char *)pUser;
+				if(IsDir || !str_endswith_nocase(pName, ".conf"))
+					return 0;
+				char aName[128];
+				str_truncate(aName, sizeof(aName), pName, str_length(pName) - 5);
+				if(pOut[0] != '\0')
+					str_append(pOut, ",", 1024);
+				str_append(pOut, aName, 1024);
+				return 0;
+			}, 0, s_aScanned);
+		}
+
 		char aBuf[1024];
-		str_copy(aBuf, g_Config.m_TcVpnServers, sizeof(aBuf));
+		str_copy(aBuf, s_aScanned[0] != '\0' ? s_aScanned : g_Config.m_TcVpnServers, sizeof(aBuf));
 
 		static CButtonContainer s_aTunnelBtns[64];
 		int Idx = 0;
