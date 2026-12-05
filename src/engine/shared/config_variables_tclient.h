@@ -292,6 +292,9 @@ MACRO_CONFIG_INT(TcShowhudDummyAngle, tc_showhud_dummy_angle, 0, 0, 1, CFGFLAG_C
 MACRO_CONFIG_STR(TcVpnScript, tc_vpn_script, 260, "vpnswitch.bat", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Path to the VPN/IP switch script")
 MACRO_CONFIG_STR(TcVpnServers, tc_vpn_servers, 1024, "canada1,canada2,canada3,wg-CA-FREE-7,wg-JP-FREE-18,wg-MX-FREE-4,wg-NL-FREE-2,wg-NO-FREE-7,wg-US-FREE-1,wg-US-FREE-143", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Comma-separated tunnel names for VPN switcher")
 MACRO_CONFIG_INT(TcVpnLast, tc_vpn_last, 0, 0, 63, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Index of last VPN tunnel used")
+MACRO_CONFIG_STR(TcVpnTargetV4, tc_vpn_target_v4, 128, "51.89.23.241:8338", CFGFLAG_CLIENT | CFGFLAG_SAVE, "IPv4 address:port to look up an IPv6 sibling for")
+MACRO_CONFIG_STR(TcVpnResolvedV6, tc_vpn_resolved_v6, 256, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "IPv6 address resolved from master server for target")
+MACRO_CONFIG_INT(TcVpnForceV6, tc_vpn_force_v6, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Only join via IPv6; refuse to fall back to v4")
 
 // Ping display offset (cosmetic only — positive = inflate, negative = deflate)
 MACRO_CONFIG_INT(TcPingOffset, tc_ping_offset, 0, -999, 999, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Offset added to displayed ping (cosmetic only)")

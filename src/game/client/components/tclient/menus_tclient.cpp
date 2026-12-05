@@ -1,4 +1,5 @@
 #include <base/fs.h>
+#include <base/net.h>
 #include <base/log.h>
 #include <base/math.h>
 #include <base/process.h>
@@ -3213,6 +3214,184 @@ void CMenus::RenderSettingsVpn(CUIRect MainView)
 				str_copy(aSaved, pCurrentAddr, sizeof(aSaved));
 				Client()->Connect(aSaved);
 				log_info("vpn", "reconnecting to '%s' with new ConnectionId", aSaved);
+			}
+		}
+	}
+
+	// ---- IPv6 bypass section ----
+	// DNSBL (InitDnsbl) returns early for non-IPv4 — connecting via IPv6 skips it entirely.
+	// These controls: target address input, lookup button, resolved v6 display, force-v6 toggle, join button.
+	{
+		// Static state for the master-server lookup
+		static std::shared_ptr<CHttpRequest> s_pV6Task = nullptr;
+		static char s_aV6Status[256] = "not resolved";
+
+		// Collect completed lookup
+		if(s_pV6Task && s_pV6Task->Done())
+		{
+			if(s_pV6Task->State() == EHttpState::DONE)
+			{
+				// Raw JSON text — scan for the target v4 address, then find an IPv6 address in the same server block
+				unsigned char *pResult;
+				size_t ResultLen;
+				s_pV6Task->Result(&pResult, &ResultLen);
+				// Null-terminate safely in a local buffer
+				std::vector<char> aJson(ResultLen + 1);
+				mem_copy(aJson.data(), pResult, ResultLen);
+				aJson[ResultLen] = '\0';
+				const char *pJson = aJson.data();
+
+				// Find target v4 in the JSON
+				const char *pTarget = str_find(pJson, g_Config.m_TcVpnTargetV4);
+				bool Found = false;
+				if(pTarget)
+				{
+					// Scan forward from pTarget for a tw-0.6+udp://[...] IPv6 address
+					// within 4096 chars to stay in the same server block
+					const char *pSearch = pTarget;
+					const char *pEnd = pTarget + 4096;
+					if(pEnd > pJson + (int)ResultLen)
+						pEnd = pJson + ResultLen;
+
+					while(pSearch < pEnd)
+					{
+						const char *pV6Addr = str_find(pSearch, "tw-0.6+udp://[");
+						if(!pV6Addr || pV6Addr >= pEnd)
+							break;
+						// Make sure we're still in the same server block (no "servers":[{ ... } separating us)
+						// Simple heuristic: no unmatched } between pTarget and this address
+						bool SameBlock = true;
+						int Depth = 0;
+						for(const char *p = pTarget; p < pV6Addr; p++)
+						{
+							if(*p == '{') Depth++;
+							else if(*p == '}') Depth--;
+							if(Depth < 0) { SameBlock = false; break; }
+						}
+						if(SameBlock)
+						{
+							// Extract address up to closing '"'
+							const char *pAddrStart = pV6Addr + str_length("tw-0.6+udp://");
+							const char *pAddrEnd = str_find(pAddrStart, "\"");
+							if(pAddrEnd)
+							{
+								NETADDR Parsed;
+								if(net_addr_from_url(&Parsed, pV6Addr, nullptr, 0) == 0 && Parsed.type == NETTYPE_IPV6)
+								{
+									char aAddrStr[256];
+									net_addr_str(&Parsed, aAddrStr, sizeof(aAddrStr), true);
+									str_copy(g_Config.m_TcVpnResolvedV6, aAddrStr, sizeof(g_Config.m_TcVpnResolvedV6));
+									str_copy(s_aV6Status, aAddrStr, sizeof(s_aV6Status));
+									Found = true;
+									log_info("vpn", "resolved IPv6 for '%s': %s", g_Config.m_TcVpnTargetV4, aAddrStr);
+								}
+							}
+						}
+						if(Found) break;
+						pSearch = pV6Addr + 1;
+					}
+				}
+				if(!Found)
+				{
+					str_copy(s_aV6Status, "no IPv6 found for this server", sizeof(s_aV6Status));
+					g_Config.m_TcVpnResolvedV6[0] = '\0';
+					log_info("vpn", "no IPv6 address found for '%s' in master server list", g_Config.m_TcVpnTargetV4);
+				}
+			}
+			else
+			{
+				str_copy(s_aV6Status, "fetch failed", sizeof(s_aV6Status));
+			}
+			s_pV6Task = nullptr;
+		}
+
+		// Target address row
+		{
+			CUIRect Row, LabelRect, EditRect;
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(BtnH, &Row, &MainView);
+			Row.VSplitLeft(LabelW, &LabelRect, &EditRect);
+			Ui()->DoLabel(&LabelRect, TCLocalize("v4 Target:"), FontSize, TEXTALIGN_ML);
+			static CLineInputBuffered<128> s_TargetInput;
+			static bool s_TargetInited = false;
+			if(!s_TargetInited) { s_TargetInput.Set(g_Config.m_TcVpnTargetV4); s_TargetInited = true; }
+			if(str_comp(s_TargetInput.GetString(), g_Config.m_TcVpnTargetV4) != 0 && !s_TargetInput.IsActive())
+				s_TargetInput.Set(g_Config.m_TcVpnTargetV4);
+			if(Ui()->DoEditBox(&s_TargetInput, &EditRect, EditBoxFontSize))
+				str_copy(g_Config.m_TcVpnTargetV4, s_TargetInput.GetString(), sizeof(g_Config.m_TcVpnTargetV4));
+		}
+
+		// Lookup + status row
+		{
+			CUIRect Row, BtnRect, StatusRect;
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(BtnH, &Row, &MainView);
+			Row.VSplitLeft(LabelW + 10.0f, &BtnRect, &StatusRect);
+
+			static CButtonContainer s_LookupBtn;
+			bool Fetching = s_pV6Task != nullptr;
+			if(DoButton_Menu(&s_LookupBtn, Fetching ? TCLocalize("Looking up...") : TCLocalize("Resolve IPv6"), 0, &BtnRect) && !Fetching)
+			{
+				str_copy(s_aV6Status, "fetching...", sizeof(s_aV6Status));
+				s_pV6Task = HttpGet("https://master1.ddnet.org/ddnet/15/servers.json");
+				s_pV6Task->Timeout(CTimeout{15000, 0, 500, 10});
+				Http()->Run(s_pV6Task);
+				log_info("vpn", "fetching master server list to resolve IPv6 for '%s'", g_Config.m_TcVpnTargetV4);
+			}
+
+			StatusRect.VSplitLeft(4.0f, nullptr, &StatusRect);
+			Ui()->DoLabel(&StatusRect, s_aV6Status, FontSize * 0.85f, TEXTALIGN_ML);
+		}
+
+		// Force-v6 toggle row
+		{
+			CUIRect Row, CheckRect, LabelRect;
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(BtnH, &Row, &MainView);
+			Row.VSplitLeft(20.0f, &CheckRect, &LabelRect);
+			static CButtonContainer s_ForceV6Btn;
+			if(DoButton_CheckBox(&s_ForceV6Btn, TCLocalize("Force IPv6 only (no v4 fallback)"), g_Config.m_TcVpnForceV6, &Row))
+				g_Config.m_TcVpnForceV6 ^= 1;
+		}
+
+		// Join via IPv6 button
+		{
+			CUIRect Row;
+			MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+			MainView.HSplitTop(BtnH, &Row, &MainView);
+
+			static CButtonContainer s_JoinV6Btn;
+			bool HasV6 = g_Config.m_TcVpnResolvedV6[0] != '\0';
+			if(DoButton_Menu(&s_JoinV6Btn, TCLocalize("Join via IPv6"), HasV6 ? 0 : -1, &Row) && HasV6)
+			{
+				// Verify it resolves to IPv6 before connecting
+				NETADDR Parsed;
+				char aUrl[300];
+				str_format(aUrl, sizeof(aUrl), "tw-0.6+udp://%s", g_Config.m_TcVpnResolvedV6);
+				if(net_addr_from_url(&Parsed, aUrl, nullptr, 0) == 0 && Parsed.type == NETTYPE_IPV6)
+				{
+					log_info("vpn", "joining via v6 — DNSBL will skip this address. addr=%s", g_Config.m_TcVpnResolvedV6);
+					Client()->Connect(g_Config.m_TcVpnResolvedV6);
+				}
+				else if(!g_Config.m_TcVpnForceV6)
+				{
+					// Fallback to raw string if parsing fails but force-v6 is off
+					log_info("vpn", "v6 parse failed, force_v6 off — trying direct connect to '%s'", g_Config.m_TcVpnResolvedV6);
+					Client()->Connect(g_Config.m_TcVpnResolvedV6);
+				}
+				else
+				{
+					log_info("vpn", "v6 parse failed and force_v6 is on — refusing to connect");
+					str_copy(s_aV6Status, "v6 parse failed; re-resolve", sizeof(s_aV6Status));
+				}
+			}
+			if(!HasV6)
+			{
+				// Dim label hint when no address resolved yet
+				CUIRect HintRow;
+				MainView.HSplitTop(MarginSmall, nullptr, &MainView);
+				MainView.HSplitTop(BtnH * 0.75f, &HintRow, &MainView);
+				Ui()->DoLabel(&HintRow, TCLocalize("Resolve IPv6 first"), FontSize * 0.8f, TEXTALIGN_ML);
 			}
 		}
 	}
