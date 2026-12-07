@@ -1623,7 +1623,11 @@ void CPlayers::OnRender()
 
 		RenderHookCollLine(&GameClient()->m_aClients[ClientId].m_RenderPrev, &GameClient()->m_aClients[ClientId].m_RenderCur, ClientId);
 
-		if(!in_range(GameClient()->m_aClients[ClientId].m_RenderPos.x, ScreenX0, ScreenX1) || !in_range(GameClient()->m_aClients[ClientId].m_RenderPos.y, ScreenY0, ScreenY1))
+		// TClient: skip viewport culling in free-view spectator/pause mode so all players
+		// stay visible regardless of where the camera is panning.
+		const bool FreeViewSpec = GameClient()->m_Snap.m_SpecInfo.m_Active &&
+		                          GameClient()->m_Snap.m_SpecInfo.m_SpectatorId == SPEC_FREEVIEW;
+		if(!FreeViewSpec && (!in_range(GameClient()->m_aClients[ClientId].m_RenderPos.x, ScreenX0, ScreenX1) || !in_range(GameClient()->m_aClients[ClientId].m_RenderPos.y, ScreenY0, ScreenY1)))
 		{
 			if(!(g_Config.m_TcShowOthersGhosts && g_Config.m_TcSwapGhosts))
 				continue;
