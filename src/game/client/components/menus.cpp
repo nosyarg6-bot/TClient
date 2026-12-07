@@ -4,6 +4,7 @@
 #include "menus.h"
 
 #include <base/color.h>
+#include <base/process.h>
 #include <base/log.h>
 #include <base/math.h>
 #include <base/system.h>
@@ -851,6 +852,16 @@ void CMenus::OnInterfacesInit(CGameClient *pClient)
 
 void CMenus::OnInit()
 {
+	// TClient: tear down any active VPN tunnel on startup so the game always
+	// launches on the real IP. The bat file handles "disable" silently.
+	if(g_Config.m_TcVpnScript[0] != '\0')
+	{
+		const char *apDisableArgs[] = {"/c", g_Config.m_TcVpnScript, "disable"};
+		process_execute("cmd.exe", EShellExecuteWindowState::BACKGROUND, apDisableArgs, 3);
+		log_info("vpn", "auto-disabled VPN on startup");
+	}
+	g_Config.m_TcVpnLast = -1; // unhighlight all tunnel buttons; -1 = none active
+
 	if(g_Config.m_ClShowWelcome)
 	{
 		m_Popup = POPUP_LANGUAGE;

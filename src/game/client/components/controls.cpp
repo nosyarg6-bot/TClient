@@ -640,6 +640,23 @@ int CControls::SnapInput(int *pData)
 			}
 		}
 
+		// TClient: clamp mouse distance to 400 units so the server never records a suspiciously
+		// large value (aim-snap internally uses 4096 as the shot direction magnitude, but the
+		// server only uses the angle — the magnitude itself shouldn't be exposed).
+		{
+			const float Cx = (float)m_aInputData[g_Config.m_ClDummy].m_TargetX;
+			const float Cy = (float)m_aInputData[g_Config.m_ClDummy].m_TargetY;
+			const float Len = std::sqrt(Cx * Cx + Cy * Cy);
+			if(Len > 400.0f)
+			{
+				const float Scale = 400.0f / Len;
+				m_aInputData[g_Config.m_ClDummy].m_TargetX = (int)(Cx * Scale);
+				m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)(Cy * Scale);
+				if(!m_aInputData[g_Config.m_ClDummy].m_TargetX && !m_aInputData[g_Config.m_ClDummy].m_TargetY)
+					m_aInputData[g_Config.m_ClDummy].m_TargetX = 1;
+			}
+		}
+
 		// set direction
 		m_aInputData[g_Config.m_ClDummy].m_Direction = 0;
 		if(m_aInputDirectionLeft[g_Config.m_ClDummy] && !m_aInputDirectionRight[g_Config.m_ClDummy])

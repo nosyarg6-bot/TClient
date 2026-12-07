@@ -35,7 +35,7 @@ MACRO_CONFIG_INT(TcScaleMouseDistance, tc_scale_mouse_distance, 0, 0, 1, CFGFLAG
 MACRO_CONFIG_INT(TcAimDummy, tc_aim_dummy, 0, 0, 1, CFGFLAG_CLIENT, "Aim snap: on click, snaps aim to the player closest to your cursor direction (wall/bounce aware), then returns (toggle with F5)")
 MACRO_CONFIG_INT(TcMinimap, tc_minimap, 0, 0, 1, CFGFLAG_CLIENT, "Show minimap of all players in corner (toggle with F6)")
 MACRO_CONFIG_INT(TcGlitchTee, tc_glitch_tee, 0, 0, 1, CFGFLAG_CLIENT, "Glitch tee: jitters your aim angle every tick (when not hooking/firing) and sets a surprise eye emote, so your tee looks broken to everyone (toggle with F7)")
-MACRO_CONFIG_INT(TcBypassZoom, tc_bypass_zoom, 0, 0, 1, CFGFLAG_CLIENT, "Allow zoom on servers that restrict it (e.g. FNG)")
+MACRO_CONFIG_INT(TcBypassZoom, tc_bypass_zoom, 1, 0, 1, CFGFLAG_CLIENT, "Allow zoom on servers that restrict it (e.g. FNG)")
 
 MACRO_CONFIG_INT(TcHammerRotatesWithCursor, tc_hammer_rotates_with_cursor, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow your hammer to rotate like other weapons")
 
